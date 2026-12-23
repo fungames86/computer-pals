@@ -5,33 +5,212 @@ import StickDeskCore
 final class StickCanvas: NSView {
     var buddy: Buddy?
     /// Feet sit here inside the window. The hop lifts the body above this point.
-    let feet = CGPoint(x: 130, y: 12)
+    static func footPad(for pose: StickPose) -> CGFloat {
+        switch pose {
+        case .ceiling: return 210
+        case .edgeSit: return 78
+        default: return 12
+        }
+    }
 
     override var isOpaque: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let buddy else { return }
+        let feet = CGPoint(x: 130, y: Self.footPad(for: buddy.pose))
         let shadow = NSBezierPath(ovalIn: CGRect(x: feet.x - 16, y: feet.y - 3, width: 32, height: 7))
         NSColor.black.withAlphaComponent(0.28).setFill()
         shadow.fill()
+
+        let hanging = buddy.pose == .ceiling
+        if hanging {
+            NSGraphicsContext.saveGraphicsState()
+            let flip = NSAffineTransform()
+            flip.translateX(by: feet.x, yBy: feet.y)
+            flip.scaleX(by: 1, yBy: -1)
+            flip.translateX(by: -feet.x, yBy: -feet.y)
+            flip.concat()
+        }
 
         let origin = CGPoint(x: feet.x, y: feet.y + CGFloat(buddy.lift))
         let look = buddy.kind.look
         let color = NSColor(calibratedRed: look.red, green: look.green, blue: look.blue, alpha: 1)
         let facing: CGFloat = buddy.direction >= 0 ? 1 : -1
         let phase = CGFloat(buddy.phase)
-        let climbing = buddy.pose == .climb || buddy.pose == .mantle
-        let hug: CGFloat = climbing ? 6 * facing : 0
-        let hip = CGPoint(x: origin.x + hug * 0.35, y: origin.y + 44)
-        let shoulder = CGPoint(x: origin.x + hug, y: origin.y + 78)
-        let headCenter = CGPoint(x: origin.x + hug * 0.7, y: origin.y + 93)
-        let limbs = posedLimbs(pose: buddy.pose, phase: phase)
-        strokeLimb(from: hip, swing: limbs.legA, length: 44, facing: facing, color: color, grip: limbs.holdLegA)
-        strokeLimb(from: hip, swing: limbs.legB, length: 44, facing: facing, color: color, grip: limbs.holdLegB)
-        strokeLimb(from: shoulder, swing: limbs.armA, length: 32, facing: facing, color: color, grip: limbs.holdArmA)
-        strokeLimb(from: shoulder, swing: limbs.armB, length: 32, facing: facing, color: color, grip: limbs.holdArmB)
+        let climbing = buddy.pose == .climb || buddy.pose == .mantle || buddy.pose == .wall
+        if climbing {
+            let hug: CGFloat = 6 * facing
+            let hip = CGPoint(x: origin.x + hug * 0.35, y: origin.y + 44)
+            let shoulder = CGPoint(x: origin.x + hug, y: origin.y + 78)
+            let headCenter = CGPoint(x: origin.x + hug * 0.7, y: origin.y + 93)
+            let limbs = posedLimbs(pose: buddy.pose, phase: phase)
+            strokeLimb(from: hip, swing: limbs.legA, length: 44, facing: facing, color: color, grip: limbs.holdLegA)
+            strokeLimb(from: hip, swing: limbs.legB, length: 44, facing: facing, color: color, grip: limbs.holdLegB)
+            strokeLimb(from: shoulder, swing: limbs.armA, length: 32, facing: facing, color: color, grip: limbs.holdArmA)
+            strokeLimb(from: shoulder, swing: limbs.armB, length: 32, facing: facing, color: color, grip: limbs.holdArmB)
+            strokeBone(from: hip, to: shoulder, color: color)
+            drawHead(at: headCenter, radius: 15, look: look, color: color)
+        } else {
+            drawLiving(buddy: buddy, origin: origin, phase: phase, facing: facing, color: color, look: look)
+        }
+        if hanging {
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    /// Two-part arms and legs, so a walk has knees and a sit has a lap.
+    private func drawLiving(buddy: Buddy, origin: CGPoint, phase: CGFloat, facing: CGFloat, color: NSColor, look: StickLook) {
+        let step = sin(phase)
+        let pose = buddy.pose == .ceiling ? StickPose.walk : buddy.pose
+        let bend = bodyBend(pose: pose, step: step)
+        let hip = CGPoint(x: origin.x, y: origin.y + 44 - bend.drop)
+        let shoulder = CGPoint(x: origin.x + bend.lean * facing, y: hip.y + 34 - bend.drop * 0.15)
+        let headCenter = CGPoint(x: shoulder.x + bend.lean * 0.2 * facing, y: shoulder.y + 16)
+        if pose == .edgeSit {
+            let kneeA = CGPoint(x: hip.x + 12 * facing, y: hip.y - 6)
+            let kneeB = CGPoint(x: hip.x - 4 * facing, y: hip.y - 4)
+            strokeBone(from: hip, to: kneeA, color: color)
+            strokeBone(from: kneeA, to: CGPoint(x: kneeA.x, y: origin.y - 36), color: color)
+            strokeBone(from: hip, to: kneeB, color: color)
+            strokeBone(from: kneeB, to: CGPoint(x: kneeB.x, y: origin.y - 32), color: color)
+        } else {
+            strokeLeg(from: hip, thigh: bend.thighA, shin: bend.shinA, length: 44, facing: facing, color: color)
+            strokeLeg(from: hip, thigh: bend.thighB, shin: bend.shinB, length: 44, facing: facing, color: color)
+        }
+        strokeArm(from: shoulder, upper: bend.armA, elbow: bend.elbowA, length: 32, facing: facing, color: color)
+        strokeArm(from: shoulder, upper: bend.armB, elbow: bend.elbowB, length: 32, facing: facing, color: color)
         strokeBone(from: hip, to: shoulder, color: color)
         drawHead(at: headCenter, radius: 15, look: look, color: color)
+    }
+
+    private struct Bend {
+        var thighA: CGFloat
+        var shinA: CGFloat
+        var thighB: CGFloat
+        var shinB: CGFloat
+        var armA: CGFloat
+        var elbowA: CGFloat
+        var armB: CGFloat
+        var elbowB: CGFloat
+        var drop: CGFloat
+        var lean: CGFloat
+    }
+
+    private func bodyBend(pose: StickPose, step: CGFloat) -> Bend {
+        switch pose {
+        case .run:
+            return Bend(
+                thighA: step * 1.15, shinA: max(0, -step) * 1.35,
+                thighB: -step * 1.15, shinB: max(0, step) * 1.35,
+                armA: -step * 1.15, elbowA: 0.55, armB: step * 1.15, elbowB: 0.55,
+                drop: 6 + abs(step) * 8, lean: 4
+            )
+        case .sit:
+            return Bend(
+                thighA: 1.35, shinA: 0.15, thighB: 1.2, shinB: 0.22,
+                armA: 0.35, elbowA: 0.7, armB: 0.45, elbowB: 0.5,
+                drop: 30, lean: 0
+            )
+        case .sprawl:
+            return Bend(
+                thighA: 1.45, shinA: 1.15, thighB: 1.25, shinB: 0.95,
+                armA: 1.7, elbowA: 0.2, armB: 2.4, elbowB: 0.15,
+                drop: 52, lean: 2
+            )
+        case .creep:
+            return Bend(
+                thighA: 1.05 + step * 0.35, shinA: 0.8, thighB: 0.7 - step * 0.35, shinB: 1.05,
+                armA: 1.25 + step * 0.4, elbowA: 0.8, armB: 0.85 - step * 0.4, elbowB: 0.9,
+                drop: 46, lean: 8
+            )
+        case .look:
+            return Bend(
+                thighA: 0.08, shinA: 0.05, thighB: -0.06, shinB: 0.05,
+                armA: 2.35, elbowA: 0.9, armB: 0.25, elbowB: 0.3,
+                drop: 0, lean: 0
+            )
+        case .edgeSit:
+            return Bend(
+                thighA: 0.9, shinA: 0.15, thighB: 0.7, shinB: 0.1,
+                armA: 0.4, elbowA: 0.45, armB: 0.55, elbowB: 0.35,
+                drop: 18, lean: 0
+            )
+        case .reach:
+            return Bend(
+                thighA: 0.15, shinA: 0.1, thighB: -0.1, shinB: 0.12,
+                armA: 0.15, elbowA: 0.2, armB: 0.55, elbowB: 0.25,
+                drop: 8, lean: 6
+            )
+        case .dangle:
+            return Bend(
+                thighA: 0.35, shinA: 0.15, thighB: -0.22, shinB: 0.2,
+                armA: 2.55, elbowA: 0.35, armB: 2.4, elbowB: 0.4,
+                drop: 0, lean: 0
+            )
+        case .hop, .cheer:
+            let lift: CGFloat = pose == .cheer ? 0.2 : 0
+            return Bend(
+                thighA: 0.45, shinA: 0.7, thighB: -0.4, shinB: 0.65,
+                armA: 2.2, elbowA: 0.4, armB: 2.05, elbowB: 0.45,
+                drop: -lift, lean: 0
+            )
+        case .wave:
+            return Bend(
+                thighA: step * 0.15, shinA: 0.08, thighB: -step * 0.15, shinB: 0.08,
+                armA: 2.7, elbowA: 0.35 + step * 0.2, armB: 0.3, elbowB: 0.25,
+                drop: 0, lean: 0
+            )
+        case .highFive:
+            return Bend(
+                thighA: 0.12, shinA: 0.08, thighB: -0.1, shinB: 0.08,
+                armA: 1.2, elbowA: 0.15, armB: 0.35, elbowB: 0.2,
+                drop: 0, lean: 2
+            )
+        case .spar:
+            return Bend(
+                thighA: 0.28, shinA: 0.35, thighB: -0.22, shinB: 0.2,
+                armA: sin(step * 3) * 1.1 + 0.8, elbowA: 0.7, armB: cos(step * 3) * 1.0 + 0.6, elbowB: 0.65,
+                drop: 4, lean: 3
+            )
+        case .watch:
+            return Bend(
+                thighA: 0.06, shinA: 0.04, thighB: -0.05, shinB: 0.04,
+                armA: 0.4, elbowA: 0.5, armB: 1.55, elbowB: 0.8,
+                drop: 0, lean: 0
+            )
+        case .draw:
+            return Bend(
+                thighA: 0.1, shinA: 0.08, thighB: -0.08, shinB: 0.1,
+                armA: 1.05, elbowA: 0.85, armB: 0.25, elbowB: 0.3,
+                drop: 0, lean: 3
+            )
+        case .walk, .climb, .mantle, .wall, .ceiling:
+            return Bend(
+                thighA: step * 0.8, shinA: max(0, -step) * 1.05,
+                thighB: -step * 0.8, shinB: max(0, step) * 1.05,
+                armA: -step * 0.9, elbowA: 0.35 + max(0, step) * 0.45,
+                armB: step * 0.9, elbowB: 0.35 + max(0, -step) * 0.45,
+                drop: abs(step) * 3, lean: 1
+            )
+        }
+    }
+
+    private func strokeLeg(from hip: CGPoint, thigh: CGFloat, shin: CGFloat, length: CGFloat, facing: CGFloat, color: NSColor) {
+        let thighLen = length * 0.52
+        let shinLen = length * 0.48
+        let knee = CGPoint(x: hip.x + sin(thigh) * thighLen * facing, y: hip.y - cos(thigh) * thighLen)
+        let foot = CGPoint(x: knee.x + sin(shin) * shinLen * facing, y: knee.y - cos(shin) * shinLen)
+        strokeBone(from: hip, to: knee, color: color)
+        strokeBone(from: knee, to: foot, color: color)
+    }
+
+    private func strokeArm(from shoulder: CGPoint, upper: CGFloat, elbow: CGFloat, length: CGFloat, facing: CGFloat, color: NSColor) {
+        let upperLen = length * 0.55
+        let foreLen = length * 0.45
+        let joint = CGPoint(x: shoulder.x + sin(upper) * upperLen * facing, y: shoulder.y - cos(upper) * upperLen)
+        let hand = CGPoint(x: joint.x + sin(upper + elbow) * foreLen * facing, y: joint.y - cos(upper + elbow) * foreLen)
+        strokeBone(from: shoulder, to: joint, color: color)
+        strokeBone(from: joint, to: hand, color: color)
     }
 
     private func posedLimbs(pose: StickPose, phase: CGFloat) -> ClimbLimbs {
@@ -65,6 +244,10 @@ final class StickCanvas: NSView {
             swings = (0.42, -0.28, 2.65, 2.45)
         case .draw:
             swings = (0.08, -0.12, 1.05, 0.22)
+        case .wall:
+            swings = (0.55, 0.2, 2.4, 1.7)
+        case .sit, .sprawl, .creep, .run, .ceiling, .edgeSit, .look, .reach:
+            swings = (step * 0.62, -step * 0.62, -step * 0.85, step * 0.85)
         }
         return ClimbLimbs(
             legA: Double(swings.0), legB: Double(swings.1), armA: Double(swings.2), armB: Double(swings.3),
@@ -147,9 +330,10 @@ final class OverlayHost {
         for buddy in buddies {
             let pane = panes[buddy.id] ?? makePane()
             panes[buddy.id] = pane
+            let pad = StickCanvas.footPad(for: buddy.pose)
             let placed = NSRect(
                 x: buddy.x - 130,
-                y: buddy.y - 12,
+                y: buddy.y - pad,
                 width: Self.windowSize.width,
                 height: Self.windowSize.height
             )
@@ -164,10 +348,12 @@ final class OverlayHost {
     func hit(_ point: NSPoint, buddies: [Buddy]) -> Int? {
         var best: (Int, Double)?
         for buddy in buddies {
-            let top = buddy.y + buddy.lift + StickMetrics.heightPoints
+            let hanging = buddy.pose == .ceiling || buddy.pose == .edgeSit
+            let top = hanging ? buddy.y + 20 : buddy.y + buddy.lift + StickMetrics.heightPoints
+            let bottom = hanging ? buddy.y - StickMetrics.heightPoints : buddy.y - 12
             let dx = point.x - buddy.x
             let inX = abs(dx) <= 36
-            let inY = point.y >= buddy.y - 12 && point.y <= top + 8
+            let inY = point.y >= bottom && point.y <= top + 8
             if inX && inY {
                 let dist = abs(dx) + abs(point.y - (buddy.y + 50))
                 if best == nil || dist < best!.1 {

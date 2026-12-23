@@ -124,10 +124,14 @@ public struct World {
 
     public mutating func hold(id: Int, x: Double, y: Double) {
         guard let i = index(id) else { return }
+        let flung = (x - buddies[i].x) * 10
         buddies[i].mode = .held
         buddies[i].x = x
         buddies[i].y = y - 72
         buddies[i].lift = 0
+        if abs(flung) > 30 {
+            buddies[i].vx = min(900, max(-900, flung))
+        }
         if pencil?.carrier == id {
             pencil?.x = x
             pencil?.y = y - 8
@@ -275,6 +279,9 @@ public struct World {
                     }
                 case .hang(let spot):
                     placeHang(i, spot, screens: screens, windows: windows)
+                case .under(let windowID, let until, let frame):
+                    buddies[i].mode = .under(windowID: windowID, until: until, frame: frame)
+                    buddies[i].y = frame.minY
                 }
             } else {
                 buddies[i].mode = .jump(fromX: fromX, fromY: fromY, toX: toX, toY: toY, t: p, next: next)
@@ -363,6 +370,30 @@ public struct World {
             mine(i, until: until, dt: dt)
         case .build(let until, let placed):
             build(i, until: until, placed: placed, dt: dt)
+        case .sit(let until), .sprawl(let until), .look(let until):
+            rest(i, until: until, dt: dt)
+        case .creep(let until):
+            creep(i, until: until, dt: dt, screens: screens)
+        case .run(let until):
+            run(i, until: until, dt: dt, screens: screens)
+        case .wall(let until):
+            scaleWall(i, until: until, dt: dt, screens: screens, windows: windows)
+        case .ceiling(let until):
+            scaleCeiling(i, until: until, dt: dt, screens: screens, windows: windows)
+        case .edgeSit(let windowID, let until, let frame):
+            edgeSit(i, windowID: windowID, until: until, frame: frame, dt: dt, screens: screens, windows: windows)
+        case .under(let windowID, let until, let frame):
+            hangUnder(i, windowID: windowID, until: until, frame: frame, dt: dt, screens: screens, windows: windows)
+        case .bounce(let until):
+            if time >= until {
+                buddies[i].lift = 0
+                buddies[i].vx = 0
+                restoreAfterCrossing(i)
+            } else {
+                buddies[i].phase += dt * 14
+            }
+        case .pull(let partner, let until, let windowID, let frame):
+            pull(i, partner: partner, until: until, windowID: windowID, frame: frame, dt: dt, screens: screens, windows: windows)
         }
     }
 
@@ -520,22 +551,65 @@ public struct World {
                 }
                 return
             }
-            if rng.chance(0.5), let window = windows.min(by: { abs($0.frame.midX - buddies[i].x) < abs($1.frame.midX - buddies[i].x) }) {
+            // The same kinds of ideas as a desktop-pet pack: sit, lie down, creep,
+            // run, look at the mouse, climb a wall, climb a window, or fight.
+            let roll = rng.int(0...99)
+            if roll < 14 {
+                buddies[i].mode = .sit(until: time + Double(rng.int(2...5)))
+                return
+            }
+            if roll < 22 {
+                buddies[i].mode = .sprawl(until: time + Double(rng.int(2...4)))
+                return
+            }
+            if roll < 28 {
+                buddies[i].mode = .creep(until: time + 2.6)
+                return
+            }
+            if roll < 46 {
+                buddies[i].mode = .run(until: time + Double(rng.int(2...4)))
+                return
+            }
+            if roll < 58, let pointer, abs(pointer.x - buddies[i].x) < 720 {
+                buddies[i].direction = pointer.x >= buddies[i].x ? 1 : -1
+                buddies[i].mode = .look(until: time + 1.8)
+                return
+            }
+            if roll < 70, grabScreenWall(i, screens: screens) {
+                return
+            }
+            if roll < 78,
+               let window = windows.min(by: { abs($0.frame.midX - buddies[i].x) < abs($1.frame.midX - buddies[i].x) }) {
                 buddies[i].mode = .brawl(windowID: window.id, until: time + 3.2, punching: false)
                 return
             }
-            if let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens),
-               let game = windows.first(where: { $0.isFront && $0.isGame && intersectionArea($0.frame, here.frame) > 0 }),
-               rng.chance(0.55) {
+            if roll < 86,
+               let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens),
+               let game = windows.first(where: { $0.isFront && $0.isGame && intersectionArea($0.frame, here.frame) > 0 }) {
                 buddies[i].mode = .cheer(until: time + 1.5)
                 buddies[i].direction = game.frame.midX >= buddies[i].x ? 1 : -1
                 return
             }
-            if rng.chance(0.7),
-               let job = ClimbPlanner.nearest(x: buddies[i].x, y: buddies[i].y, screens: screens, windows: windows) {
+            if roll < 94,
+               let sill = windows.first(where: { window in
+                   let gap = window.frame.minY - buddies[i].y
+                   return gap > 16 && gap <= StickMetrics.jumpReach
+                       && buddies[i].x > window.frame.minX + 20
+                       && buddies[i].x < window.frame.maxX - 20
+               }) {
+                buddies[i].mode = .jump(
+                    fromX: buddies[i].x,
+                    fromY: buddies[i].y,
+                    toX: buddies[i].x,
+                    toY: sill.frame.minY,
+                    t: 0,
+                    next: .under(windowID: sill.id, until: time + 3.2, frame: sill.frame)
+                )
+                return
+            }
+            if let job = ClimbPlanner.nearest(x: buddies[i].x, y: buddies[i].y, screens: screens, windows: windows) {
                 buddies[i].mode = .seek(targetX: job.edgeX, job: job)
                 buddies[i].direction = job.edgeX >= buddies[i].x ? 1 : -1
-                return
             }
         }
         let move = floorStep(
@@ -637,10 +711,25 @@ public struct World {
         var newDir = dir
         if x > job.maxX {
             x = job.maxX
+            if rng.chance(0.55) {
+                buddies[i].x = x
+                buddies[i].y = job.toY
+                buddies[i].mode = .edgeSit(windowID: job.windowID, until: time + 2.4, frame: job.frame)
+                return
+            }
             newDir = -1
         } else if x < job.minX {
             x = job.minX
+            if rng.chance(0.55) {
+                buddies[i].x = x
+                buddies[i].y = job.toY
+                buddies[i].mode = .edgeSit(windowID: job.windowID, until: time + 2.4, frame: job.frame)
+                return
+            }
             newDir = 1
+        } else {
+            tryPull(i, job: job, screens: screens, windows: windows)
+            if case .pull = buddies[i].mode { return }
         }
         buddies[i].x = x
         buddies[i].y = job.toY
@@ -687,6 +776,7 @@ public struct World {
     }
 
     private mutating func fall(_ i: Int, speed: Double, left: Int?, dt: Double, screens: [DeskScreen], windows: [DeskWindow]) {
+        slideWhileFalling(i, dt: dt, screens: screens)
         let landing = landingBelow(x: buddies[i].x, y: buddies[i].y + 2, screens: screens, windows: windows, ignoring: left)
         let target = landing?.y ?? buddies[i].y
         let velocity = min(980, speed + 1700 * dt)
@@ -695,7 +785,12 @@ public struct World {
             buddies[i].y = target
             buddies[i].lift = 0
             if let landing {
-                finishFall(i, landing: landing, screens: screens, windows: windows)
+                if landing.window == nil, velocity > 380 {
+                    buddies[i].vx = 0
+                    buddies[i].mode = .bounce(until: time + 0.34)
+                } else {
+                    finishFall(i, landing: landing, screens: screens, windows: windows)
+                }
             } else {
                 buddies[i].mode = .wander
             }
@@ -705,6 +800,25 @@ public struct World {
         buddies[i].lift = 0
         buddies[i].mode = .fall(speed: velocity, left: left)
         buddies[i].phase += dt * 9
+    }
+
+    private mutating func slideWhileFalling(_ i: Int, dt: Double, screens: [DeskScreen]) {
+        guard abs(buddies[i].vx) > 1 else { return }
+        let nextX = buddies[i].x + buddies[i].vx * dt
+        if let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens)
+            ?? screens.first(where: { buddies[i].x >= $0.frame.minX && buddies[i].x <= $0.frame.maxX }) {
+            let lo = here.frame.minX + 8
+            let hi = here.frame.maxX - 8
+            if nextX < lo || nextX > hi {
+                buddies[i].vx = -buddies[i].vx * 0.45
+                buddies[i].x = min(max(nextX, lo), hi)
+            } else {
+                buddies[i].x = nextX
+            }
+        } else {
+            buddies[i].x = nextX
+        }
+        buddies[i].vx *= 0.992
     }
 
     private mutating func finishFall(_ i: Int, landing: (y: Double, window: DeskWindow?), screens: [DeskScreen], windows: [DeskWindow]) {
@@ -1125,11 +1239,265 @@ public struct World {
         }
     }
 
+    private mutating func rest(_ i: Int, until: Double, dt: Double) {
+        if case .look = buddies[i].mode, let pointer {
+            buddies[i].direction = pointer.x >= buddies[i].x ? 1 : -1
+        }
+        buddies[i].phase += dt * 2.2
+        guard time >= until else { return }
+        buddies[i].mode = .wander
+        buddies[i].nextIdea = time + 1.2
+    }
+
+    private mutating func creep(_ i: Int, until: Double, dt: Double, screens: [DeskScreen]) {
+        guard time < until else {
+            buddies[i].mode = .sprawl(until: time + 1.2)
+            return
+        }
+        let move = floorStep(
+            x: buddies[i].x, y: buddies[i].y,
+            direction: buddies[i].direction,
+            distance: 42 * dt,
+            screens: screens
+        )
+        apply(move, to: i)
+        if case .wander = buddies[i].mode {
+            buddies[i].mode = .creep(until: until)
+        }
+        buddies[i].phase += dt * 6
+    }
+
+    private mutating func run(_ i: Int, until: Double, dt: Double, screens: [DeskScreen]) {
+        guard time < until else {
+            if rng.chance(0.28) {
+                buddies[i].mode = .sprawl(until: time + 1.15)
+            } else {
+                buddies[i].mode = .wander
+                buddies[i].nextIdea = time + 0.8
+            }
+            return
+        }
+        let move = floorStep(
+            x: buddies[i].x, y: buddies[i].y,
+            direction: buddies[i].direction,
+            distance: 230 * dt,
+            screens: screens
+        )
+        apply(move, to: i)
+        if case .wander = buddies[i].mode {
+            buddies[i].mode = .run(until: until)
+        }
+        buddies[i].phase += dt * 16
+    }
+
+    /// True when they grab the screen edge they are already standing beside.
+    private mutating func grabScreenWall(_ i: Int, screens: [DeskScreen]) -> Bool {
+        guard let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens) else { return false }
+        let lo = here.frame.minX + StickMetrics.edgeMargin
+        let hi = here.frame.maxX - StickMetrics.edgeMargin
+        if abs(buddies[i].x - hi) < 40 {
+            buddies[i].direction = 1
+            buddies[i].mode = .wall(until: time + 5)
+            return true
+        }
+        if abs(buddies[i].x - lo) < 40 {
+            buddies[i].direction = -1
+            buddies[i].mode = .wall(until: time + 5)
+            return true
+        }
+        return false
+    }
+
+    private mutating func scaleWall(_ i: Int, until: Double, dt: Double, screens: [DeskScreen], windows: [DeskWindow]) {
+        guard let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens)
+            ?? screens.first(where: { buddies[i].x >= $0.frame.minX && buddies[i].x <= $0.frame.maxX }) else {
+            beginFall(i, left: nil, screens: screens, windows: windows)
+            return
+        }
+        let climbingRight = buddies[i].direction >= 0
+        buddies[i].x = climbingRight ? here.frame.maxX - 10 : here.frame.minX + 10
+        let top = here.frame.maxY - 30
+        if time >= until {
+            beginFall(i, left: nil, screens: screens, windows: windows)
+            return
+        }
+        let next = buddies[i].y + 84 * dt
+        if next >= top {
+            let inward: Double = climbingRight ? -1 : 1
+            buddies[i].direction = inward
+            buddies[i].x = climbingRight ? here.frame.maxX - 36 : here.frame.minX + 36
+            buddies[i].y = here.frame.maxY - 16
+            buddies[i].mode = .ceiling(until: time + 4)
+            return
+        }
+        buddies[i].y = next
+        buddies[i].phase += dt * 8
+        buddies[i].mode = .wall(until: until)
+    }
+
+    private mutating func scaleCeiling(_ i: Int, until: Double, dt: Double, screens: [DeskScreen], windows: [DeskWindow]) {
+        guard let here = screens.first(where: { buddies[i].x >= $0.frame.minX && buddies[i].x <= $0.frame.maxX }) else {
+            beginFall(i, left: nil, screens: screens, windows: windows)
+            return
+        }
+        buddies[i].y = here.frame.maxY - 16
+        if time >= until {
+            beginFall(i, left: nil, screens: screens, windows: windows)
+            return
+        }
+        let dir = buddies[i].direction >= 0 ? 1.0 : -1.0
+        var x = buddies[i].x + dir * 76 * dt
+        let lo = here.frame.minX + 16
+        let hi = here.frame.maxX - 16
+        if x < lo || x > hi {
+            buddies[i].direction = -dir
+            x = min(max(x, lo), hi)
+            buddies[i].mode = .wall(until: time + 2.2)
+            buddies[i].x = x
+            return
+        }
+        buddies[i].x = x
+        buddies[i].phase += dt * 8
+        buddies[i].mode = .ceiling(until: until)
+    }
+
+    private mutating func edgeSit(
+        _ i: Int, windowID: Int, until: Double, frame: RectD, dt: Double,
+        screens: [DeskScreen], windows: [DeskWindow]
+    ) {
+        guard let window = windows.first(where: { $0.id == windowID }), !windowMoved(window, from: frame) else {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+            return
+        }
+        buddies[i].y = window.frame.maxY
+        buddies[i].phase += dt * 2
+        guard time >= until else {
+            buddies[i].mode = .edgeSit(windowID: windowID, until: until, frame: frame)
+            return
+        }
+        if let job = topJob(for: window, screens: screens) {
+            buddies[i].direction = -buddies[i].direction
+            buddies[i].x = min(max(buddies[i].x, job.minX), job.maxX)
+            buddies[i].mode = .ledge(job, stay: 3)
+        } else {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+        }
+    }
+
+    private mutating func hangUnder(
+        _ i: Int, windowID: Int, until: Double, frame: RectD, dt: Double,
+        screens: [DeskScreen], windows: [DeskWindow]
+    ) {
+        guard let window = windows.first(where: { $0.id == windowID }), !windowMoved(window, from: frame) else {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+            return
+        }
+        if time >= until {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+            return
+        }
+        let dir = buddies[i].direction >= 0 ? 1.0 : -1.0
+        var x = buddies[i].x + dir * 70 * dt
+        let lo = window.frame.minX + 16
+        let hi = window.frame.maxX - 16
+        if hi - lo < 20 {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+            return
+        }
+        if x < lo || x > hi {
+            buddies[i].direction = -dir
+            x = min(max(x, lo), hi)
+        }
+        buddies[i].x = x
+        buddies[i].y = window.frame.minY
+        buddies[i].phase += dt * 8
+        buddies[i].mode = .under(windowID: windowID, until: until, frame: frame)
+    }
+
+    private func topJob(for window: DeskWindow, screens: [DeskScreen]) -> ClimbJob? {
+        guard window.frame.w > 100, window.frame.h > 80 else { return nil }
+        guard let screen = screens.max(by: { intersectionArea($0.frame, window.frame) < intersectionArea($1.frame, window.frame) }),
+              intersectionArea(screen.frame, window.frame) > 0 else { return nil }
+        let top = window.frame.maxY
+        guard top < screen.frame.maxY - 30 else { return nil }
+        let minX = window.frame.minX + 18
+        let maxX = window.frame.maxX - 18
+        guard maxX - minX > 24 else { return nil }
+        return ClimbJob(
+            windowID: window.id, edgeX: window.frame.minX, fromY: top, toY: top,
+            minX: minX, maxX: maxX, game: window.isGame, frame: window.frame
+        )
+    }
+
+    private mutating func tryPull(_ i: Int, job: ClimbJob, screens: [DeskScreen], windows: [DeskWindow]) {
+        guard let window = windows.first(where: { $0.id == job.windowID }) else { return }
+        guard let friend = buddies.enumerated().first(where: { offset, other in
+            guard offset != i else { return false }
+            guard other.y < buddies[i].y - 48, abs(other.x - buddies[i].x) < 110 else { return false }
+            if case .wander = other.mode { return true }
+            return false
+        }) else { return }
+        guard let climb = ClimbPlanner.nearest(x: friend.element.x, y: friend.element.y, screens: screens, windows: windows),
+              climb.windowID == window.id else { return }
+        buddies[friend.offset].mode = .seek(targetX: climb.edgeX, job: climb)
+        buddies[friend.offset].direction = climb.edgeX >= friend.element.x ? 1 : -1
+        buddies[i].mode = .pull(partner: friend.element.id, until: time + 1.5, windowID: window.id, frame: window.frame)
+    }
+
+    private mutating func pull(
+        _ i: Int, partner: Int, until: Double, windowID: Int, frame: RectD, dt: Double,
+        screens: [DeskScreen], windows: [DeskWindow]
+    ) {
+        if let other = buddies.first(where: { $0.id == partner }) {
+            buddies[i].direction = other.x >= buddies[i].x ? 1 : -1
+        }
+        buddies[i].phase += dt * 6
+        guard time >= until else { return }
+        if let window = windows.first(where: { $0.id == windowID }), !windowMoved(window, from: frame),
+           let job = topJob(for: window, screens: screens) {
+            buddies[i].mode = .ledge(job, stay: 3)
+        } else {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+        }
+    }
+
     private mutating func applyPose(_ i: Int) {
         switch buddies[i].mode {
         case .wander, .seek, .ledge, .chase, .chasePointer, .fetchPencil, .fetchBlock, .holdPencil:
             buddies[i].pose = .walk
             buddies[i].lift = 0
+        case .sit:
+            buddies[i].pose = .sit
+            buddies[i].lift = 0
+        case .sprawl:
+            buddies[i].pose = .sprawl
+            buddies[i].lift = 0
+        case .creep:
+            buddies[i].pose = .creep
+            buddies[i].lift = 0
+        case .run:
+            buddies[i].pose = .run
+            buddies[i].lift = 0
+        case .look:
+            buddies[i].pose = .look
+            buddies[i].lift = 0
+        case .wall:
+            buddies[i].pose = .wall
+            buddies[i].lift = 0
+        case .ceiling, .under:
+            buddies[i].pose = .ceiling
+            buddies[i].lift = 0
+        case .edgeSit:
+            buddies[i].pose = .edgeSit
+            buddies[i].lift = 0
+        case .pull:
+            buddies[i].pose = .reach
+            buddies[i].lift = 0
+        case .bounce(let until):
+            buddies[i].pose = .hop
+            let left = max(0, until - time)
+            let u = min(1, left / 0.34)
+            buddies[i].lift = sin(u * .pi) * 22
         case .brawl(_, _, let punching):
             buddies[i].pose = punching ? .spar : .walk
             buddies[i].lift = 0

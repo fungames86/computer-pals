@@ -136,7 +136,10 @@ final class StickDeskCoreTests: XCTestCase {
         for _ in 0..<240 {
             world.tick(dt: 0.05, screens: [screen], windows: [window])
         }
-        guard case .ledge = world.buddies[0].mode else {
+        switch world.buddies[0].mode {
+        case .ledge, .edgeSit:
+            break
+        default:
             return XCTFail("expected to stand on the window, mode \(world.buddies[0].mode) y \(world.buddies[0].y)")
         }
         XCTAssertGreaterThan(world.buddies[0].y, 420)
@@ -425,6 +428,129 @@ final class StickDeskCoreTests: XCTestCase {
         guard case .held = world.buddies[0].mode else {
             return XCTFail("they should stay in your hand, mode \(world.buddies[0].mode)")
         }
+    }
+
+    func testVictimIsAPlainGrayStick() {
+        XCTAssertEqual(StickKind.victim.displayName, "Victim")
+        XCTAssertFalse(StickKind.victim.look.hollow)
+        XCTAssertFalse(StickKind.victim.look.horns)
+        XCTAssertEqual(StickKind.allCases.count, 9)
+    }
+
+    func testTheySitStillAndThenWalk() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.victim, screens: [screen])
+        world.buddies[0].x = 400
+        world.buddies[0].y = 30
+        world.setMode(id, .sit(until: 0.2))
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.buddies[0].pose, .sit)
+        XCTAssertEqual(world.buddies[0].x, 400, accuracy: 0.1)
+        for _ in 0..<6 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        if case .wander = world.buddies[0].mode {} else {
+            XCTFail("sitting should end, mode \(world.buddies[0].mode)")
+        }
+    }
+
+    func testTheyClimbTheScreenWallOntoTheCeiling() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 800, h: 400), floorY: 20, isMain: true)
+        let id = world.add(.red, screens: [screen])
+        world.buddies[0].x = 780
+        world.buddies[0].y = 20
+        world.buddies[0].direction = 1
+        world.setMode(id, .wall(until: 100))
+        for _ in 0..<120 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertEqual(world.buddies[0].pose, .ceiling)
+        XCTAssertEqual(world.buddies[0].y, 400 - 16, accuracy: 1)
+        XCTAssertGreaterThan(world.buddies[0].x, 20)
+        XCTAssertLessThan(world.buddies[0].x, 780)
+    }
+
+    func testARunCoversMoreGroundThanAWalk() {
+        func travel(_ mode: BuddyMode) -> Double {
+            var world = World(seed: 3)
+            let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+            let id = world.add(.blue, screens: [screen])
+            world.buddies[0].x = 200
+            world.buddies[0].y = 30
+            world.buddies[0].direction = 1
+            world.setMode(id, mode)
+            for _ in 0..<20 {
+                world.tick(dt: 0.05, screens: [screen], windows: [])
+            }
+            return world.buddies[0].x
+        }
+        XCTAssertGreaterThan(travel(.run(until: 100)), travel(.wander) + 40)
+    }
+
+    func testAFlingCarriesThemSideways() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 200
+        world.buddies[0].y = 400
+        world.hold(id: id, x: 200, y: 472)
+        world.hold(id: id, x: 280, y: 472)
+        world.releaseHold(id: id, screens: [screen], windows: [])
+        let start = world.buddies[0].x
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertGreaterThan(world.buddies[0].x, start + 5)
+    }
+
+    func testTheyHangUnderAWindowThenDrop() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let window = DeskWindow(id: 4, pid: 1, owner: "Notes", frame: RectD(x: 300, y: 80, w: 400, h: 240))
+        let id = world.add(.green, screens: [screen])
+        world.buddies[0].x = 420
+        world.buddies[0].y = 80
+        world.buddies[0].direction = 1
+        world.setMode(id, .under(windowID: window.id, until: 0.4, frame: window.frame))
+        world.tick(dt: 0.05, screens: [screen], windows: [window])
+        XCTAssertEqual(world.buddies[0].pose, .ceiling)
+        XCTAssertEqual(world.buddies[0].y, 80, accuracy: 0.1)
+        XCTAssertGreaterThan(world.buddies[0].x, 420)
+        for _ in 0..<30 {
+            world.tick(dt: 0.05, screens: [screen], windows: [window])
+        }
+        XCTAssertEqual(world.buddies[0].y, 30, accuracy: 1)
+    }
+
+    func testTheyPullAFriendUp() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let window = DeskWindow(id: 4, pid: 1, owner: "Notes", frame: RectD(x: 400, y: 70, w: 360, h: 200))
+        let top = world.add(.yellow, screens: [screen])
+        let friend = world.add(.purple, screens: [screen])
+        let job = ClimbJob(
+            windowID: window.id, edgeX: 400, fromY: 70, toY: 270,
+            minX: 418, maxX: 742, game: false, frame: window.frame
+        )
+        world.buddies[0].x = 500
+        world.buddies[0].y = 270
+        world.buddies[1].x = 500
+        world.buddies[1].y = 30
+        world.buddies[1].nextIdea = 10_000
+        world.setMode(top, .ledge(job, stay: 8))
+        var pulled = false
+        for _ in 0..<400 {
+            world.tick(dt: 0.05, screens: [screen], windows: [window])
+            if case .seek = world.buddies.first(where: { $0.id == friend })?.mode {
+                pulled = true
+                break
+            }
+            if case .climb = world.buddies.first(where: { $0.id == friend })?.mode {
+                pulled = true
+                break
+            }
+        }
+        XCTAssertTrue(pulled)
     }
 
     private func deskScreens() -> [DeskScreen] {

@@ -507,7 +507,7 @@ struct ControlPane: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Stick Desk")
                     .font(.title.bold())
-                Text("Fan-drawn stick figures with no black outline. They walk, climb, and fight each other and the windows. They stay quiet. Drag one to hold it. If one grabs your mouse, click and it lets go.")
+                Text("Fan-drawn stick figures with no black outline. They walk, run, sit, climb walls and windows, and walk on the ceiling. They stay quiet. Drag one to hold it, and a quick toss sends them flying. If one grabs your mouse, click and it lets go. They pretend to grab windows, and your windows stay put.")
                     .fixedSize(horizontal: false, vertical: true)
                 Text(session.screenLine)
                     .font(.callout)

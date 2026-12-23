@@ -68,7 +68,7 @@ public struct StickLook: Equatable, Sendable {
 }
 
 public enum StickKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case orange, red, blue, green, yellow, purple, chosen, darkLord
+    case orange, red, blue, green, yellow, purple, chosen, darkLord, victim
 
     public var id: String { rawValue }
 
@@ -82,6 +82,7 @@ public enum StickKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .purple: return "Purple"
         case .chosen: return "The Chosen One"
         case .darkLord: return "The Dark Lord"
+        case .victim: return "Victim"
         }
     }
 
@@ -95,6 +96,7 @@ public enum StickKind: String, CaseIterable, Codable, Sendable, Identifiable {
         case .purple: return StickLook(red: 0.56, green: 0.26, blue: 0.86, hollow: false, horns: false)
         case .chosen: return StickLook(red: 0.05, green: 0.05, blue: 0.05, hollow: true, horns: false)
         case .darkLord: return StickLook(red: 0.45, green: 0.02, blue: 0.06, hollow: false, horns: true)
+        case .victim: return StickLook(red: 0.62, green: 0.64, blue: 0.68, hollow: false, horns: false)
         }
     }
 }
@@ -347,6 +349,7 @@ public enum SocialStyle: Equatable, Sendable {
 
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
+    case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach
 }
 
 public struct Pointer: Equatable, Sendable {
@@ -617,6 +620,8 @@ public func climbLimbs(cycle: Double, leadLeft: Bool, mantle: Bool) -> ClimbLimb
 public enum AfterJump: Equatable, Sendable {
     case climb(ClimbJob)
     case hang(Hangout)
+    /// Hang from the bottom of a window. The body is below the sill.
+    case under(windowID: Int, until: Double, frame: RectD)
 }
 
 public enum BuddyMode: Equatable, Sendable {
@@ -649,6 +654,23 @@ public enum BuddyMode: Equatable, Sendable {
     case fetchBlock(windowID: Int)
     case mine(until: Double)
     case build(until: Double, placed: Int)
+    case sit(until: Double)
+    case sprawl(until: Double)
+    case creep(until: Double)
+    case run(until: Double)
+    case look(until: Double)
+    /// Climbing the side of the screen. Direction picks the left or right edge.
+    case wall(until: Double)
+    /// Walking upside down along the top of the screen.
+    case ceiling(until: Double)
+    /// Sitting on the side of a window with legs over the edge.
+    case edgeSit(windowID: Int, until: Double, frame: RectD)
+    /// Hanging from the bottom edge of a window.
+    case under(windowID: Int, until: Double, frame: RectD)
+    /// A little hop when they hit the floor.
+    case bounce(until: Double)
+    /// Reaching down to help a friend onto the same window.
+    case pull(partner: Int, until: Double, windowID: Int, frame: RectD)
 }
 
 public struct Hangout: Equatable, Sendable {
@@ -694,6 +716,8 @@ public struct Buddy: Equatable, Sendable, Identifiable {
     public var resume: Resume?
     /// A window they are trying to reach without leaping the whole way.
     public var outing: Hangout?
+    /// Horizontal speed while they are falling, from a mouse fling.
+    public var vx: Double
 
     public init(
         id: Int,
@@ -710,7 +734,8 @@ public struct Buddy: Equatable, Sendable, Identifiable {
         nextIdea: Double = 0,
         soloUntil: Double = 0,
         resume: Resume? = nil,
-        outing: Hangout? = nil
+        outing: Hangout? = nil,
+        vx: Double = 0
     ) {
         self.id = id
         self.kind = kind
@@ -727,6 +752,7 @@ public struct Buddy: Equatable, Sendable, Identifiable {
         self.soloUntil = soloUntil
         self.resume = resume
         self.outing = outing
+        self.vx = vx
     }
 }
 
