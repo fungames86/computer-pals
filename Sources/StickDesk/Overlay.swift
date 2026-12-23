@@ -143,10 +143,13 @@ final class StickCanvas: NSView {
                 spine: CGFloat(creep.spine)
             )
         case .look:
+            let look = lookBend()
             return Bend(
-                thighA: 0.08, shinA: 0.05, thighB: -0.06, shinB: 0.05,
-                armA: 2.35, elbowA: 0.9, armB: 0.25, elbowB: 0.3,
-                drop: 0, lean: 0
+                thighA: CGFloat(look.thighA), shinA: CGFloat(look.shinA),
+                thighB: CGFloat(look.thighB), shinB: CGFloat(look.shinB),
+                armA: CGFloat(look.armA), elbowA: CGFloat(look.elbowA),
+                armB: CGFloat(look.armB), elbowB: CGFloat(look.elbowB),
+                drop: CGFloat(look.drop), lean: CGFloat(look.lean)
             )
         case .edgeSit:
             return Bend(

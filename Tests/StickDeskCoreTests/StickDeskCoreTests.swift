@@ -544,6 +544,62 @@ final class StickDeskCoreTests: XCTestCase {
         XCTAssertEqual(world.buddies[0].x, 400, accuracy: 0.1)
     }
 
+    func testLookHandAtForeheadFeetOnGround() {
+        let pose = lookBend()
+        let hip = 44 - pose.drop
+        XCTAssertEqual(pose.lean, 0, accuracy: 0.001)
+        func planted(_ thigh: Double, _ shin: Double) {
+            let kneeY = hip - cos(thigh) * 22.88
+            let footY = kneeY - cos(shin) * 21.12
+            XCTAssertEqual(footY, 0, accuracy: 0.6)
+            XCTAssertLessThan(footY, hip - 30)
+        }
+        planted(pose.thighA, pose.shinA)
+        planted(pose.thighB, pose.shinB)
+
+        let shoulderY = hip + (34 - pose.drop * 0.15)
+        let shoulderX = pose.lean
+        let headY = shoulderY + 16
+        let foreheadX = shoulderX + sin(0.52) * 17.5
+        let foreheadY = headY + cos(0.52) * 17.5
+        let upper = 17.6
+        let fore = 14.4
+        let jointX = shoulderX + sin(pose.armA) * upper
+        let jointY = shoulderY - cos(pose.armA) * upper
+        let handX = jointX + sin(pose.armA + pose.elbowA) * fore
+        let handY = jointY - cos(pose.armA + pose.elbowA) * fore
+        XCTAssertEqual(handX, foreheadX, accuracy: 3)
+        XCTAssertEqual(handY, foreheadY, accuracy: 3)
+        let reach = hypot(handX - shoulderX, handY - shoulderY)
+        XCTAssertGreaterThan(reach, 28)
+        XCTAssertLessThan(abs(pose.elbowA), 0.25)
+        XCTAssertGreaterThan(handY, jointY + 8)
+        XCTAssertGreaterThan(handX, shoulderX + 4)
+        XCTAssertGreaterThan(pose.armA, 2.4)
+
+        let downJointY = shoulderY - cos(pose.armB) * upper
+        let downHandY = downJointY - cos(pose.armB + pose.elbowB) * fore
+        XCTAssertLessThan(pose.armB, 0.8)
+        XCTAssertLessThan(downHandY, shoulderY - 16)
+
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 400
+        world.buddies[0].y = 30
+        world.buddies[0].direction = -1
+        world.setMode(id, .look(until: 100))
+        world.tick(dt: 0.05, screens: [screen], windows: [], pointer: Pointer(x: 900, y: 400))
+        XCTAssertEqual(world.buddies[0].pose, .look)
+        XCTAssertGreaterThan(world.buddies[0].direction, 0)
+        XCTAssertEqual(world.buddies[0].x, 400, accuracy: 0.1)
+        XCTAssertEqual(world.buddies[0].y, 30, accuracy: 0.1)
+        world.tick(dt: 0.05, screens: [screen], windows: [], pointer: Pointer(x: 80, y: 400))
+        XCTAssertEqual(world.buddies[0].pose, .look)
+        XCTAssertLessThan(world.buddies[0].direction, 0)
+        XCTAssertEqual(world.buddies[0].y, 30, accuracy: 0.1)
+    }
+
     func testVictimIsAPlainGrayStick() {
         XCTAssertEqual(StickKind.victim.displayName, "Victim")
         XCTAssertFalse(StickKind.victim.look.hollow)

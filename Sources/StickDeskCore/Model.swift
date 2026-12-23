@@ -521,6 +521,61 @@ public func creepBend(step: Double) -> CreepBend {
     )
 }
 
+public struct LookBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    public var armA: Double
+    public var elbowA: Double
+    public var armB: Double
+    public var elbowB: Double
+    /// How far to lower the hips so both feet meet the ground.
+    public var drop: Double
+    /// Side offset of the shoulders. Zero keeps the look facing straight.
+    public var lean: Double
+
+    public init(
+        thighA: Double, shinA: Double, thighB: Double, shinB: Double,
+        armA: Double, elbowA: Double, armB: Double, elbowB: Double,
+        drop: Double, lean: Double
+    ) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.armA = armA
+        self.elbowA = elbowA
+        self.armB = armB
+        self.elbowB = elbowB
+        self.drop = drop
+        self.lean = lean
+    }
+}
+
+/// Standing look. One arm is a straight stick up to the forehead. The other hangs down.
+public func lookBend() -> LookBend {
+    let thighA = 0.06
+    let thighB = -0.05
+    func reach(_ thigh: Double) -> Double {
+        cos(thigh) * 22.88 + 21.12
+    }
+    let hip = min(reach(thighA), reach(thighB))
+    func shin(for thigh: Double) -> Double {
+        let kneeY = hip - cos(thigh) * 22.88
+        let cosShin = max(-1.0, min(1.0, kneeY / 21.12))
+        let mag = acos(cosShin)
+        return thigh >= 0 ? mag : -mag
+    }
+    return LookBend(
+        thighA: thighA, shinA: shin(for: thighA),
+        thighB: thighB, shinB: shin(for: thighB),
+        armA: 2.87, elbowA: 0,
+        armB: 0.20, elbowB: 0.10,
+        drop: 44 - hip, lean: 0
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach
