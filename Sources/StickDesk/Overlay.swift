@@ -99,12 +99,7 @@ final class StickCanvas: NSView {
     private func bodyBend(pose: StickPose, step: CGFloat) -> Bend {
         switch pose {
         case .run:
-            return Bend(
-                thighA: step * 1.15, shinA: max(0, -step) * 1.35,
-                thighB: -step * 1.15, shinB: max(0, step) * 1.35,
-                armA: -step * 1.15, elbowA: 0.55, armB: step * 1.15, elbowB: 0.55,
-                drop: 6 + abs(step) * 8, lean: 4
-            )
+            return gait(step: step, swing: 0.9, lift: 0.7, arm: 1.25)
         case .sit:
             return Bend(
                 thighA: 1.35, shinA: 0.15, thighB: 1.2, shinB: 0.22,
@@ -185,14 +180,21 @@ final class StickCanvas: NSView {
                 drop: 0, lean: 3
             )
         case .walk, .climb, .mantle, .wall, .ceiling:
-            return Bend(
-                thighA: step * 0.8, shinA: max(0, -step) * 1.05,
-                thighB: -step * 0.8, shinB: max(0, step) * 1.05,
-                armA: -step * 0.9, elbowA: 0.35 + max(0, step) * 0.45,
-                armB: step * 0.9, elbowB: 0.35 + max(0, -step) * 0.45,
-                drop: abs(step) * 3, lean: 1
-            )
+            return gait(step: step, swing: 0.58, lift: 0.38, arm: 1.05)
         }
+    }
+
+    /// A side-view step. The knee stays in front. The lower foot lands on the ground.
+    private func gait(step: CGFloat, swing: CGFloat, lift: CGFloat, arm: CGFloat) -> Bend {
+        let bend = stepBend(step: Double(step), swing: Double(swing), lift: Double(lift))
+        return Bend(
+            thighA: CGFloat(bend.thighA), shinA: CGFloat(bend.shinA),
+            thighB: CGFloat(bend.thighB), shinB: CGFloat(bend.shinB),
+            armA: -step * arm, elbowA: 0.04,
+            armB: step * arm, elbowB: 0.04,
+            drop: CGFloat(bend.drop),
+            lean: 2
+        )
     }
 
     private func strokeLeg(from hip: CGPoint, thigh: CGFloat, shin: CGFloat, length: CGFloat, facing: CGFloat, color: NSColor) {

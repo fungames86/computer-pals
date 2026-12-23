@@ -347,6 +347,43 @@ public enum SocialStyle: Equatable, Sendable {
     case wave, highFive, spar
 }
 
+public struct StepBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    /// How far to lower the hips so the lower foot meets the ground.
+    public var drop: Double
+
+    public init(thighA: Double, shinA: Double, thighB: Double, shinB: Double, drop: Double) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.drop = drop
+    }
+}
+
+/// Side-view step. A positive angle swings a limb forward. The knee stays in front of the shin.
+public func stepBend(step: Double, swing: Double, lift: Double) -> StepBend {
+    func leg(_ s: Double) -> (Double, Double) {
+        let thigh = s * swing
+        let fold = 0.06 + max(0, -s) * lift
+        let shin = max(-1.0, min(1.05, thigh - fold))
+        return (thigh, shin)
+    }
+    let front = leg(step)
+    let back = leg(-step)
+    func depth(_ thigh: Double, _ shin: Double) -> Double {
+        cos(thigh) * 22.88 + cos(shin) * 21.12
+    }
+    let lowest = max(depth(front.0, front.1), depth(back.0, back.1))
+    return StepBend(
+        thighA: front.0, shinA: front.1, thighB: back.0, shinB: back.1,
+        drop: max(0, 44 - lowest)
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach

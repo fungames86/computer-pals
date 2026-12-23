@@ -622,7 +622,7 @@ public struct World {
         buddies[i].resume = nil
         apply(move, to: i)
         if case .wander = buddies[i].mode {
-            buddies[i].phase += dt * 9
+            buddies[i].phase += dt * 7.2
         }
     }
 
@@ -1287,7 +1287,7 @@ public struct World {
         if case .wander = buddies[i].mode {
             buddies[i].mode = .run(until: until)
         }
-        buddies[i].phase += dt * 16
+        buddies[i].phase += dt * 12
     }
 
     /// True when they grab the screen edge they are already standing beside.

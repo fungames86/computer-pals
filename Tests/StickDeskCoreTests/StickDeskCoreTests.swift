@@ -430,6 +430,19 @@ final class StickDeskCoreTests: XCTestCase {
         }
     }
 
+    func testWalkKneesPointForward() {
+        let pose = stepBend(step: 1, swing: 0.58, lift: 0.38)
+        XCTAssertGreaterThan(pose.thighA, 0.3)
+        XCTAssertLessThan(pose.shinA, pose.thighA)
+        XCTAssertGreaterThan(pose.shinA, 0)
+        XCTAssertLessThan(pose.thighB, 0)
+        XCTAssertLessThan(pose.shinB, pose.thighB)
+        XCTAssertGreaterThan(pose.shinB, -1.05)
+        let ground = 44 - pose.drop
+        let front = cos(pose.thighA) * 22.88 + cos(pose.shinA) * 21.12
+        XCTAssertEqual(ground, front, accuracy: 0.2)
+    }
+
     func testVictimIsAPlainGrayStick() {
         XCTAssertEqual(StickKind.victim.displayName, "Victim")
         XCTAssertFalse(StickKind.victim.look.hollow)
