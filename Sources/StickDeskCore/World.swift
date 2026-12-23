@@ -1351,10 +1351,9 @@ public struct World {
         let hi = here.frame.maxX - 16
         if x < lo || x > hi {
             buddies[i].direction = -dir
-            x = min(max(x, lo), hi)
-            buddies[i].mode = .wall(until: time + 2.2)
-            buddies[i].x = x
-            return
+            let edge = min(max(x, lo), hi)
+            let inward: Double = buddies[i].direction >= 0 ? 1 : -1
+            x = min(max(edge + inward * 76 * dt, lo), hi)
         }
         buddies[i].x = x
         buddies[i].phase += dt * 8

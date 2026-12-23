@@ -586,6 +586,42 @@ final class StickDeskCoreTests: XCTestCase {
         XCTAssertLessThan(world.buddies[0].x, 780)
     }
 
+    func testTheyTurnAtTheScreenEdgeAndKeepWalking() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 800, h: 400), floorY: 20, isMain: true)
+        let id = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 790
+        world.buddies[0].y = 20
+        world.buddies[0].direction = 1
+        world.buddies[0].nextIdea = 10_000
+        world.setMode(id, .wander)
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertLessThan(world.buddies[0].direction, 0)
+        XCTAssertEqual(world.buddies[0].pose, .walk)
+        let turned = world.buddies[0].x
+        for _ in 0..<8 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertEqual(world.buddies[0].pose, .walk)
+        XCTAssertLessThan(world.buddies[0].x, turned - 15)
+        XCTAssertEqual(world.buddies[0].y, 20, accuracy: 0.1)
+
+        world.buddies[0].x = 790
+        world.buddies[0].y = 400 - 16
+        world.buddies[0].direction = 1
+        world.setMode(id, .ceiling(until: 100))
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.buddies[0].pose, .ceiling)
+        XCTAssertLessThan(world.buddies[0].direction, 0)
+        let ceilingTurn = world.buddies[0].x
+        for _ in 0..<8 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertEqual(world.buddies[0].pose, .ceiling)
+        XCTAssertLessThan(world.buddies[0].x, ceilingTurn - 15)
+        XCTAssertEqual(world.buddies[0].y, 400 - 16, accuracy: 1)
+    }
+
     func testARunCoversMoreGroundThanAWalk() {
         func travel(_ mode: BuddyMode) -> Double {
             var world = World(seed: 3)
