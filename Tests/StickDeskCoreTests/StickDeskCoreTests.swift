@@ -499,6 +499,51 @@ final class StickDeskCoreTests: XCTestCase {
         XCTAssertGreaterThan(world.buddies[0].x, start + 15)
     }
 
+    func testSprawlLiesDownWithLegsOut() {
+        let pose = sprawlBend()
+        let sit = sitBend()
+        let hip = 44 - pose.drop
+        XCTAssertGreaterThan(hip, 0)
+        XCTAssertLessThan(hip, 12)
+        XCTAssertLessThan(pose.spine, 8)
+        XCTAssertGreaterThan(pose.lean, 24)
+        XCTAssertEqual(sit.lean, 0, accuracy: 0.001)
+        let shoulderY = hip + pose.spine
+        let headBottom = shoulderY + pose.headLift - 15
+        XCTAssertLessThan(pose.headLift, 12)
+        XCTAssertGreaterThan(headBottom, -2)
+        XCTAssertLessThan(headBottom, 4)
+        let sitHip = 44 - sit.drop
+        let sitKnee = sitHip - cos(sit.thighA) * 22.88
+        XCTAssertGreaterThan(sitKnee, sitHip + 8)
+        func legOut(_ thigh: Double, _ shin: Double) {
+            let kneeX = sin(thigh) * 22.88
+            let kneeY = hip - cos(thigh) * 22.88
+            let footX = kneeX + sin(shin) * 21.12
+            let footY = kneeY - cos(shin) * 21.12
+            XCTAssertGreaterThan(abs(footX), 36)
+            XCTAssertGreaterThan(abs(footX), abs(kneeX))
+            XCTAssertLessThan(kneeY, hip + 4)
+            XCTAssertGreaterThan(footY, -2)
+            XCTAssertLessThan(footY, 10)
+        }
+        legOut(pose.thighA, pose.shinA)
+        legOut(pose.thighB, pose.shinB)
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.blue, screens: [screen])
+        world.buddies[0].x = 400
+        world.buddies[0].y = 30
+        world.setMode(id, .sprawl(until: 100))
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.buddies[0].pose, .sprawl)
+        for _ in 0..<10 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertEqual(world.buddies[0].pose, .sprawl)
+        XCTAssertEqual(world.buddies[0].x, 400, accuracy: 0.1)
+    }
+
     func testVictimIsAPlainGrayStick() {
         XCTAssertEqual(StickKind.victim.displayName, "Victim")
         XCTAssertFalse(StickKind.victim.look.hollow)

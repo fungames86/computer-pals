@@ -448,6 +448,59 @@ public struct CreepBend: Equatable, Sendable {
     }
 }
 
+public struct SprawlBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    public var armA: Double
+    public var elbowA: Double
+    public var armB: Double
+    public var elbowB: Double
+    /// How far to lower the hips onto the ground.
+    public var drop: Double
+    /// Shoulders out along the ground. A sit keeps this at zero.
+    public var lean: Double
+    /// Shoulder height above the hips. Near zero means the back is flat.
+    public var spine: Double
+    /// Head center above the shoulder. A standing neck is taller than this.
+    public var headLift: Double
+    /// Head center past the shoulder, along the body.
+    public var headX: Double
+
+    public init(
+        thighA: Double, shinA: Double, thighB: Double, shinB: Double,
+        armA: Double, elbowA: Double, armB: Double, elbowB: Double,
+        drop: Double, lean: Double, spine: Double, headLift: Double, headX: Double
+    ) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.armA = armA
+        self.elbowA = elbowA
+        self.armB = armB
+        self.elbowB = elbowB
+        self.drop = drop
+        self.lean = lean
+        self.spine = spine
+        self.headLift = headLift
+        self.headX = headX
+    }
+}
+
+/// Lying flat. The back stays down and both legs stretch out, so it is not a sit.
+public func sprawlBend() -> SprawlBend {
+    SprawlBend(
+        thighA: -1.55, shinA: -1.48,
+        thighB: -1.40, shinB: -1.68,
+        armA: 1.50, elbowA: 0.10,
+        armB: -1.60, elbowB: 0.10,
+        drop: 39, lean: 32, spine: 1,
+        headLift: 9, headX: 12
+    )
+}
+
 /// A low creep. Both knees stay in front of the shins, and the body stays near the ground.
 public func creepBend(step: Double) -> CreepBend {
     let s = max(-1, min(1, step))

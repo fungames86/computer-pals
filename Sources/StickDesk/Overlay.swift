@@ -67,13 +67,15 @@ final class StickCanvas: NSView {
         let spine: CGFloat
         if pose == .sit {
             spine = 34
-        } else if pose == .creep {
+        } else if pose == .creep || pose == .sprawl {
             spine = bend.spine
         } else {
             spine = 34 - bend.drop * 0.15
         }
         let shoulder = CGPoint(x: origin.x + bend.lean * facing, y: hip.y + spine)
-        let headCenter = CGPoint(x: shoulder.x + bend.lean * 0.2 * facing, y: shoulder.y + 16)
+        let headExtra = pose == .sprawl ? bend.headX : bend.lean * 0.2
+        let headUp: CGFloat = pose == .sprawl ? bend.headLift : 16
+        let headCenter = CGPoint(x: shoulder.x + headExtra * facing, y: shoulder.y + headUp)
         if pose == .edgeSit {
             let kneeA = CGPoint(x: hip.x + 12 * facing, y: hip.y - 6)
             let kneeB = CGPoint(x: hip.x - 4 * facing, y: hip.y - 4)
@@ -103,6 +105,8 @@ final class StickCanvas: NSView {
         var drop: CGFloat
         var lean: CGFloat
         var spine: CGFloat = 34
+        var headLift: CGFloat = 16
+        var headX: CGFloat = 0
     }
 
     private func bodyBend(pose: StickPose, step: CGFloat) -> Bend {
@@ -118,10 +122,15 @@ final class StickCanvas: NSView {
                 drop: CGFloat(sit.drop), lean: CGFloat(sit.lean)
             )
         case .sprawl:
+            let sprawl = sprawlBend()
             return Bend(
-                thighA: 1.45, shinA: 1.15, thighB: 1.25, shinB: 0.95,
-                armA: 1.7, elbowA: 0.2, armB: 2.4, elbowB: 0.15,
-                drop: 52, lean: 2
+                thighA: CGFloat(sprawl.thighA), shinA: CGFloat(sprawl.shinA),
+                thighB: CGFloat(sprawl.thighB), shinB: CGFloat(sprawl.shinB),
+                armA: CGFloat(sprawl.armA), elbowA: CGFloat(sprawl.elbowA),
+                armB: CGFloat(sprawl.armB), elbowB: CGFloat(sprawl.elbowB),
+                drop: CGFloat(sprawl.drop), lean: CGFloat(sprawl.lean),
+                spine: CGFloat(sprawl.spine),
+                headLift: CGFloat(sprawl.headLift), headX: CGFloat(sprawl.headX)
             )
         case .creep:
             let creep = creepBend(step: Double(step))
