@@ -64,7 +64,8 @@ final class StickCanvas: NSView {
         let pose = buddy.pose == .ceiling ? StickPose.walk : buddy.pose
         let bend = bodyBend(pose: pose, step: step)
         let hip = CGPoint(x: origin.x, y: origin.y + 44 - bend.drop)
-        let shoulder = CGPoint(x: origin.x + bend.lean * facing, y: hip.y + 34 - bend.drop * 0.15)
+        let spine: CGFloat = pose == .sit ? 34 : 34 - bend.drop * 0.15
+        let shoulder = CGPoint(x: origin.x + bend.lean * facing, y: hip.y + spine)
         let headCenter = CGPoint(x: shoulder.x + bend.lean * 0.2 * facing, y: shoulder.y + 16)
         if pose == .edgeSit {
             let kneeA = CGPoint(x: hip.x + 12 * facing, y: hip.y - 6)
@@ -101,10 +102,12 @@ final class StickCanvas: NSView {
         case .run:
             return gait(step: step, swing: 0.9, lift: 0.7, arm: 1.25)
         case .sit:
+            let sit = sitBend()
             return Bend(
-                thighA: 1.35, shinA: 0.15, thighB: 1.2, shinB: 0.22,
+                thighA: CGFloat(sit.thighA), shinA: CGFloat(sit.shinA),
+                thighB: CGFloat(sit.thighB), shinB: CGFloat(sit.shinB),
                 armA: 0.35, elbowA: 0.7, armB: 0.45, elbowB: 0.5,
-                drop: 30, lean: 0
+                drop: CGFloat(sit.drop), lean: CGFloat(sit.lean)
             )
         case .sprawl:
             return Bend(

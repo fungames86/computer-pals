@@ -384,6 +384,35 @@ public func stepBend(step: Double, swing: Double, lift: Double) -> StepBend {
     )
 }
 
+public struct SitBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    /// How far to lower the hips so the bottom meets the ground.
+    public var drop: Double
+    /// Side offset of the shoulders. Zero keeps the back upright.
+    public var lean: Double
+
+    public init(thighA: Double, shinA: Double, thighB: Double, shinB: Double, drop: Double, lean: Double) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.drop = drop
+        self.lean = lean
+    }
+}
+
+/// Floor sit. The back stays upright, both knees point up, and the bottom rests on the ground.
+public func sitBend() -> SitBend {
+    SitBend(
+        thighA: 2.31, shinA: 0.60,
+        thighB: 2.49, shinB: 0.30,
+        drop: 42, lean: 0
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach
