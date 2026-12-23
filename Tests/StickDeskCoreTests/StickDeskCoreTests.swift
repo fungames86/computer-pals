@@ -461,6 +461,44 @@ final class StickDeskCoreTests: XCTestCase {
         planted(pose.thighB, pose.shinB)
     }
 
+    func testCreepStaysLowKneesForwardAndMoves() {
+        for step in [-1.0, 0.0, 1.0] {
+            let pose = creepBend(step: step)
+            let hip = 44 - pose.drop
+            XCTAssertGreaterThan(hip, 4)
+            XCTAssertLessThan(hip, 22)
+            XCTAssertLessThan(pose.spine, 14)
+            XCTAssertGreaterThan(pose.lean, 12)
+            func kneeForward(_ thigh: Double, _ shin: Double) {
+                let kneeX = sin(thigh) * 22.88
+                let kneeY = hip - cos(thigh) * 22.88
+                let footX = kneeX + sin(shin) * 21.12
+                let footY = kneeY - cos(shin) * 21.12
+                XCTAssertGreaterThan(kneeX, 6)
+                XCTAssertGreaterThan(kneeX, footX)
+                XCTAssertLessThan(kneeY, hip)
+                XCTAssertEqual(footY, 0, accuracy: 0.6)
+            }
+            kneeForward(pose.thighA, pose.shinA)
+            kneeForward(pose.thighB, pose.shinB)
+        }
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 400
+        world.buddies[0].y = 30
+        world.buddies[0].direction = 1
+        world.setMode(id, .creep(until: 100))
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.buddies[0].pose, .creep)
+        let start = world.buddies[0].x
+        for _ in 0..<20 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertEqual(world.buddies[0].pose, .creep)
+        XCTAssertGreaterThan(world.buddies[0].x, start + 15)
+    }
+
     func testVictimIsAPlainGrayStick() {
         XCTAssertEqual(StickKind.victim.displayName, "Victim")
         XCTAssertFalse(StickKind.victim.look.hollow)

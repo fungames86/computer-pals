@@ -64,7 +64,14 @@ final class StickCanvas: NSView {
         let pose = buddy.pose == .ceiling ? StickPose.walk : buddy.pose
         let bend = bodyBend(pose: pose, step: step)
         let hip = CGPoint(x: origin.x, y: origin.y + 44 - bend.drop)
-        let spine: CGFloat = pose == .sit ? 34 : 34 - bend.drop * 0.15
+        let spine: CGFloat
+        if pose == .sit {
+            spine = 34
+        } else if pose == .creep {
+            spine = bend.spine
+        } else {
+            spine = 34 - bend.drop * 0.15
+        }
         let shoulder = CGPoint(x: origin.x + bend.lean * facing, y: hip.y + spine)
         let headCenter = CGPoint(x: shoulder.x + bend.lean * 0.2 * facing, y: shoulder.y + 16)
         if pose == .edgeSit {
@@ -95,6 +102,7 @@ final class StickCanvas: NSView {
         var elbowB: CGFloat
         var drop: CGFloat
         var lean: CGFloat
+        var spine: CGFloat = 34
     }
 
     private func bodyBend(pose: StickPose, step: CGFloat) -> Bend {
@@ -116,10 +124,14 @@ final class StickCanvas: NSView {
                 drop: 52, lean: 2
             )
         case .creep:
+            let creep = creepBend(step: Double(step))
             return Bend(
-                thighA: 1.05 + step * 0.35, shinA: 0.8, thighB: 0.7 - step * 0.35, shinB: 1.05,
-                armA: 1.25 + step * 0.4, elbowA: 0.8, armB: 0.85 - step * 0.4, elbowB: 0.9,
-                drop: 46, lean: 8
+                thighA: CGFloat(creep.thighA), shinA: CGFloat(creep.shinA),
+                thighB: CGFloat(creep.thighB), shinB: CGFloat(creep.shinB),
+                armA: CGFloat(creep.armA), elbowA: CGFloat(creep.elbowA),
+                armB: CGFloat(creep.armB), elbowB: CGFloat(creep.elbowB),
+                drop: CGFloat(creep.drop), lean: CGFloat(creep.lean),
+                spine: CGFloat(creep.spine)
             )
         case .look:
             return Bend(
