@@ -659,6 +659,62 @@ public func edgeSitBend() -> EdgeSitBend {
     )
 }
 
+public struct WaveBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    public var armA: Double
+    public var elbowA: Double
+    public var armB: Double
+    public var elbowB: Double
+    /// How far to lower the hips so both feet meet the ground.
+    public var drop: Double
+    /// Side offset of the shoulders. Zero keeps the wave standing straight.
+    public var lean: Double
+
+    public init(
+        thighA: Double, shinA: Double, thighB: Double, shinB: Double,
+        armA: Double, elbowA: Double, armB: Double, elbowB: Double,
+        drop: Double, lean: Double
+    ) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.armA = armA
+        self.elbowA = elbowA
+        self.armB = armB
+        self.elbowB = elbowB
+        self.drop = drop
+        self.lean = lean
+    }
+}
+
+/// A standing wave. One arm is a straight stick up. The other stays down, and both feet stay on the ground.
+public func waveBend(step: Double) -> WaveBend {
+    let s = max(-1, min(1, step))
+    let thighA = 0.08 * s
+    let thighB = -0.06 * s
+    func reach(_ thigh: Double) -> Double {
+        cos(thigh) * 22.88 + 21.12
+    }
+    let hip = min(reach(thighA), reach(thighB))
+    func shin(for thigh: Double) -> Double {
+        let kneeY = hip - cos(thigh) * 22.88
+        let cosShin = max(-1.0, min(1.0, kneeY / 21.12))
+        let mag = acos(cosShin)
+        return thigh >= 0 ? mag : -mag
+    }
+    return WaveBend(
+        thighA: thighA, shinA: shin(for: thighA),
+        thighB: thighB, shinB: shin(for: thighB),
+        armA: 2.85 + s * 0.12, elbowA: 0,
+        armB: 0.18, elbowB: 0.08,
+        drop: 44 - hip, lean: 0
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach

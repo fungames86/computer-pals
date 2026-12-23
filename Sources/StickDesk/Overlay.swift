@@ -174,10 +174,13 @@ final class StickCanvas: NSView {
                 drop: -lift, lean: 0
             )
         case .wave:
+            let wave = waveBend(step: Double(step))
             return Bend(
-                thighA: step * 0.15, shinA: 0.08, thighB: -step * 0.15, shinB: 0.08,
-                armA: 2.7, elbowA: 0.35 + step * 0.2, armB: 0.3, elbowB: 0.25,
-                drop: 0, lean: 0
+                thighA: CGFloat(wave.thighA), shinA: CGFloat(wave.shinA),
+                thighB: CGFloat(wave.thighB), shinB: CGFloat(wave.shinB),
+                armA: CGFloat(wave.armA), elbowA: CGFloat(wave.elbowA),
+                armB: CGFloat(wave.armB), elbowB: CGFloat(wave.elbowB),
+                drop: CGFloat(wave.drop), lean: CGFloat(wave.lean)
             )
         case .highFive:
             return Bend(
