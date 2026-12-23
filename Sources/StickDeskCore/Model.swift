@@ -630,6 +630,35 @@ public func reachBend() -> ReachBend {
     )
 }
 
+public struct EdgeSitBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    /// How far to lower the hips so the bottom meets the window top.
+    public var drop: Double
+    /// Side offset of the shoulders. Zero keeps the seat on the sill.
+    public var lean: Double
+
+    public init(thighA: Double, shinA: Double, thighB: Double, shinB: Double, drop: Double, lean: Double) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.drop = drop
+        self.lean = lean
+    }
+}
+
+/// Sitting on a window edge. The bottom stays on the top, and both legs hang down over the side.
+public func edgeSitBend() -> EdgeSitBend {
+    EdgeSitBend(
+        thighA: 0.22, shinA: 0.16,
+        thighB: 0.38, shinB: 0.24,
+        drop: 40, lean: 0
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach

@@ -76,17 +76,8 @@ final class StickCanvas: NSView {
         let headExtra = pose == .sprawl ? bend.headX : bend.lean * 0.2
         let headUp: CGFloat = pose == .sprawl ? bend.headLift : 16
         let headCenter = CGPoint(x: shoulder.x + headExtra * facing, y: shoulder.y + headUp)
-        if pose == .edgeSit {
-            let kneeA = CGPoint(x: hip.x + 12 * facing, y: hip.y - 6)
-            let kneeB = CGPoint(x: hip.x - 4 * facing, y: hip.y - 4)
-            strokeBone(from: hip, to: kneeA, color: color)
-            strokeBone(from: kneeA, to: CGPoint(x: kneeA.x, y: origin.y - 36), color: color)
-            strokeBone(from: hip, to: kneeB, color: color)
-            strokeBone(from: kneeB, to: CGPoint(x: kneeB.x, y: origin.y - 32), color: color)
-        } else {
-            strokeLeg(from: hip, thigh: bend.thighA, shin: bend.shinA, length: 44, facing: facing, color: color)
-            strokeLeg(from: hip, thigh: bend.thighB, shin: bend.shinB, length: 44, facing: facing, color: color)
-        }
+        strokeLeg(from: hip, thigh: bend.thighA, shin: bend.shinA, length: 44, facing: facing, color: color)
+        strokeLeg(from: hip, thigh: bend.thighB, shin: bend.shinB, length: 44, facing: facing, color: color)
         strokeArm(from: shoulder, upper: bend.armA, elbow: bend.elbowA, length: 32, facing: facing, color: color)
         strokeArm(from: shoulder, upper: bend.armB, elbow: bend.elbowB, length: 32, facing: facing, color: color)
         strokeBone(from: hip, to: shoulder, color: color)
@@ -152,10 +143,12 @@ final class StickCanvas: NSView {
                 drop: CGFloat(look.drop), lean: CGFloat(look.lean)
             )
         case .edgeSit:
+            let edge = edgeSitBend()
             return Bend(
-                thighA: 0.9, shinA: 0.15, thighB: 0.7, shinB: 0.1,
+                thighA: CGFloat(edge.thighA), shinA: CGFloat(edge.shinA),
+                thighB: CGFloat(edge.thighB), shinB: CGFloat(edge.shinB),
                 armA: 0.4, elbowA: 0.45, armB: 0.55, elbowB: 0.35,
-                drop: 18, lean: 0
+                drop: CGFloat(edge.drop), lean: CGFloat(edge.lean)
             )
         case .reach:
             let reach = reachBend()
