@@ -67,7 +67,7 @@ final class StickCanvas: NSView {
         let spine: CGFloat
         if pose == .sit {
             spine = 34
-        } else if pose == .creep || pose == .sprawl {
+        } else if pose == .creep || pose == .sprawl || pose == .reach {
             spine = bend.spine
         } else {
             spine = 34 - bend.drop * 0.15
@@ -158,10 +158,14 @@ final class StickCanvas: NSView {
                 drop: 18, lean: 0
             )
         case .reach:
+            let reach = reachBend()
             return Bend(
-                thighA: 0.15, shinA: 0.1, thighB: -0.1, shinB: 0.12,
-                armA: 0.15, elbowA: 0.2, armB: 0.55, elbowB: 0.25,
-                drop: 8, lean: 6
+                thighA: CGFloat(reach.thighA), shinA: CGFloat(reach.shinA),
+                thighB: CGFloat(reach.thighB), shinB: CGFloat(reach.shinB),
+                armA: CGFloat(reach.armA), elbowA: CGFloat(reach.elbowA),
+                armB: CGFloat(reach.armB), elbowB: CGFloat(reach.elbowB),
+                drop: CGFloat(reach.drop), lean: CGFloat(reach.lean),
+                spine: CGFloat(reach.spine)
             )
         case .dangle:
             return Bend(

@@ -576,6 +576,60 @@ public func lookBend() -> LookBend {
     )
 }
 
+public struct ReachBend: Equatable, Sendable {
+    public var thighA: Double
+    public var shinA: Double
+    public var thighB: Double
+    public var shinB: Double
+    public var armA: Double
+    public var elbowA: Double
+    public var armB: Double
+    public var elbowB: Double
+    /// How far to lower the hips. The feet still meet the window top.
+    public var drop: Double
+    /// Shoulders forward of the hips, over the edge.
+    public var lean: Double
+    /// Shoulder height above the hips. Short, so the helping arm can point down.
+    public var spine: Double
+
+    public init(
+        thighA: Double, shinA: Double, thighB: Double, shinB: Double,
+        armA: Double, elbowA: Double, armB: Double, elbowB: Double,
+        drop: Double, lean: Double, spine: Double
+    ) {
+        self.thighA = thighA
+        self.shinA = shinA
+        self.thighB = thighB
+        self.shinB = shinB
+        self.armA = armA
+        self.elbowA = elbowA
+        self.armB = armB
+        self.elbowB = elbowB
+        self.drop = drop
+        self.lean = lean
+        self.spine = spine
+    }
+}
+
+/// Helping reach. One straight arm points down over the edge. Both feet stay on the window top.
+public func reachBend() -> ReachBend {
+    let thighA = 1.25
+    let thighB = 1.05
+    let hip = 24.0
+    func shin(for thigh: Double) -> Double {
+        let kneeY = hip - cos(thigh) * 22.88
+        let cosShin = max(-1.0, min(1.0, kneeY / 21.12))
+        return acos(cosShin)
+    }
+    return ReachBend(
+        thighA: thighA, shinA: shin(for: thighA),
+        thighB: thighB, shinB: shin(for: thighB),
+        armA: 0.10, elbowA: 0,
+        armB: 2.80, elbowB: 0.10,
+        drop: 44 - hip, lean: 22, spine: 6
+    )
+}
+
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach

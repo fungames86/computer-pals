@@ -1447,13 +1447,17 @@ public struct World {
         _ i: Int, partner: Int, until: Double, windowID: Int, frame: RectD, dt: Double,
         screens: [DeskScreen], windows: [DeskWindow]
     ) {
+        guard let window = windows.first(where: { $0.id == windowID }), !windowMoved(window, from: frame) else {
+            beginFall(i, left: windowID, screens: screens, windows: windows)
+            return
+        }
+        buddies[i].y = window.frame.maxY
         if let other = buddies.first(where: { $0.id == partner }) {
             buddies[i].direction = other.x >= buddies[i].x ? 1 : -1
         }
         buddies[i].phase += dt * 6
         guard time >= until else { return }
-        if let window = windows.first(where: { $0.id == windowID }), !windowMoved(window, from: frame),
-           let job = topJob(for: window, screens: screens) {
+        if let job = topJob(for: window, screens: screens) {
             buddies[i].mode = .ledge(job, stay: 3)
         } else {
             beginFall(i, left: windowID, screens: screens, windows: windows)
