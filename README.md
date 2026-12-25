@@ -35,6 +35,14 @@ swift test --arch arm64
 
 Climbing other apps needs Screen Recording permission so the app can read window rectangles. It does not record or save the screen.
 
+## On a phone
+
+The iPhone app is in `phone/`. Open `phone/ComputerPals.xcodeproj` in Xcode and press Run. Pick a simulator, or your iPhone after you choose your Apple team in Signing.
+
+Orange, Red, and Blue start on the bottom of the phone screen. Tap a name at the top to bring that pal in or send them away. Drag a pal to hold them, then let go and they drop. Tap a pal for Give a pencil, Take the pencil, or Send away. Press Draw and your finger makes a solid line they can stand on and cannot walk through. Clear wipes those lines.
+
+Type a search and it opens in the browser with DuckDuckGo. The same short block list still stops searches that are not okay for kids. When a pal gets bored, a card shows up on the phone for them to climb. The phone app does not climb your other apps, borrow the Dock, or look at the screen. The basketball is an original gray ball, drawn in the app.
+
 ## Whose stuff this is
 
 The drawings in this app are original. The colors match the stick figures from Alan Becker's cartoons. Those characters and that series belong to Alan Becker. This app does not use his pictures, video, or sound.
