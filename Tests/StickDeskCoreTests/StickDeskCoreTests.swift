@@ -798,15 +798,17 @@ final class StickDeskCoreTests: XCTestCase {
         world.buddies[0].direction = 1
         world.buddies[0].nextIdea = 10_000
         world.setMode(id, .wander)
-        world.tick(dt: 0.05, screens: [screen], windows: [])
-        XCTAssertLessThan(world.buddies[0].direction, 0)
-        XCTAssertEqual(world.buddies[0].pose, .walk)
-        let turned = world.buddies[0].x
-        for _ in 0..<8 {
+        let start = world.buddies[0].x
+        var turned = false
+        var walkedBack = false
+        for _ in 0..<40 {
             world.tick(dt: 0.05, screens: [screen], windows: [])
+            if world.buddies[0].direction < 0 { turned = true }
+            if world.buddies[0].x < start - 20 { walkedBack = true }
         }
+        XCTAssertTrue(turned)
+        XCTAssertTrue(walkedBack)
         XCTAssertEqual(world.buddies[0].pose, .walk)
-        XCTAssertLessThan(world.buddies[0].x, turned - 15)
         XCTAssertEqual(world.buddies[0].y, 20, accuracy: 0.1)
 
         world.buddies[0].x = 790
@@ -904,6 +906,171 @@ final class StickDeskCoreTests: XCTestCase {
             }
         }
         XCTAssertTrue(pulled)
+    }
+
+    func testADrawnLineIsAFloor() {
+        let stroke = SolidStroke(
+            id: 3, width: 16, red: 0.1, green: 0.6, blue: 0.6,
+            xs: [300, 520], ys: [140, 140]
+        )
+        let lines = solidWindows(strokes: [stroke])
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertGreaterThanOrEqual(lines[0].frame.w, 72)
+        XCTAssertEqual(lines[0].frame.maxY, 140, accuracy: 1)
+        XCTAssertEqual(lines[0].owner, solidLineOwner)
+
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        _ = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 400
+        world.buddies[0].y = 220
+        world.buddies[0].mode = .fall(speed: 0, left: nil)
+        world.buddies[0].nextIdea = 10_000
+        for _ in 0..<40 {
+            world.tick(dt: 0.05, screens: [screen], windows: lines)
+        }
+        XCTAssertEqual(world.buddies[0].y, lines[0].frame.maxY, accuracy: 2)
+    }
+
+    func testTheyTakeAPencilFromTheSideAndCanLoseIt() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.blue, screens: [screen])
+        world.buddies[0].x = 100
+        world.buddies[0].y = 30
+        world.buddies[0].nextIdea = 10_000
+        world.toolSpots = [ToolSpot(name: "pencil", frame: RectD(x: 70, y: 10, w: 70, h: 80))]
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.pencil?.carrier, id)
+        world.takePencilAway()
+        XCTAssertNil(world.pencil)
+        if case .draw = world.buddies[0].mode {
+            XCTFail("they should stop drawing when the pencil is taken")
+        }
+    }
+
+    func testTheyTakeTheEraserFromTheSide() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        let id = world.add(.red, screens: [screen])
+        world.buddies[0].x = 100
+        world.buddies[0].y = 30
+        world.buddies[0].nextIdea = 10_000
+        world.toolSpots = [ToolSpot(name: "eraser", frame: RectD(x: 70, y: 10, w: 70, h: 80))]
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertEqual(world.eraserCarrier, id)
+        XCTAssertNil(world.pencil)
+    }
+
+    func testClickingABuiltBlockPutsItBack() {
+        var world = World(seed: 1)
+        world.cubes = [BuiltCube(x: 100, y: 40, born: 0), BuiltCube(x: 200, y: 40, born: 0)]
+        XCTAssertTrue(world.undoBuild(atX: 100, y: 50))
+        XCTAssertEqual(world.cubes.count, 1)
+        XCTAssertEqual(world.cubes[0].x, 200, accuracy: 0.1)
+        XCTAssertFalse(world.undoBuild(atX: 800, y: 50))
+    }
+
+    func testTheyPopOutFromTheSide() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        _ = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 40
+        world.buddies[0].y = 30
+        world.buddies[0].nextIdea = 10_000
+        world.buddies[0].mode = .pop(edgeX: -56, floorY: 30, inward: 1, until: 10, hiding: false)
+        world.tick(dt: 0.05, screens: [screen], windows: [])
+        XCTAssertLessThan(world.buddies[0].x, 0)
+        for _ in 0..<24 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertGreaterThan(world.buddies[0].x, 0)
+        if case .wander = world.buddies[0].mode {
+        } else {
+            XCTFail("expected them back on the floor, mode \(world.buddies[0].mode)")
+        }
+    }
+
+    func testTheHoopSlidesOutAndTheyShoot() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 1200, h: 800), floorY: 30, isMain: true)
+        _ = world.add(.orange, screens: [screen])
+        world.buddies[0].x = 200
+        world.buddies[0].y = 30
+        world.buddies[0].nextIdea = 10_000
+        world.hoop = Hoop(anchorX: 0, inward: 1, floorY: 30, slide: 0, until: 20, away: false)
+        world.buddies[0].mode = .hoop(until: 20)
+        var low = 10_000.0
+        var high = 0.0
+        var shot = false
+        for _ in 0..<80 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+            if let ball = world.ball {
+                low = min(low, ball.y)
+                high = max(high, ball.y)
+                if ball.shooting { shot = true }
+            }
+        }
+        XCTAssertGreaterThan(world.hoop?.slide ?? 0, 0.8)
+        XCTAssertNotNil(world.ball)
+        XCTAssertGreaterThan(world.ball?.y ?? 0, 40)
+        XCTAssertGreaterThan(high - low, 30)
+        XCTAssertTrue(shot)
+    }
+
+    func testTheyCannotWalkThroughADrawing() {
+        let stroke = SolidStroke(
+            id: 9, width: 18, red: 0.2, green: 0.75, blue: 0.3,
+            xs: [400, 400], ys: [10, 240]
+        )
+        let lines = solidWindows(strokes: [stroke])
+        XCTAssertGreaterThan(lines.count, 2)
+        let floor = SolidStroke(
+            id: 4, width: 16, red: 0.1, green: 0.6, blue: 0.6,
+            xs: [300, 520], ys: [140, 140]
+        )
+        let floors = solidWindows(strokes: [floor])
+        let along = drawingStop(fromX: 360, toX: 420, feetY: 140, windows: floors)
+        XCTAssertEqual(along, 420, accuracy: 1)
+
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 2560, h: 1440), floorY: 30, isMain: true)
+        _ = world.add(.blue, screens: [screen])
+        world.buddies[0].x = 120
+        world.buddies[0].y = 30
+        world.buddies[0].direction = 1
+        world.buddies[0].nextIdea = 10_000
+        for _ in 0..<80 {
+            world.tick(dt: 0.05, screens: [screen], windows: lines)
+        }
+        XCTAssertLessThan(world.buddies[0].x, 390)
+        XCTAssertLessThan(world.buddies[0].direction, 0)
+
+        var xs: [Double] = []
+        var ys: [Double] = []
+        for i in 0..<500 {
+            xs.append(Double(i) * 4)
+            ys.append(200 + Double((i % 24) - 12) * 6)
+        }
+        let wavy = solidWindows(strokes: [
+            SolidStroke(id: 11, width: 16, red: 0.2, green: 0.4, blue: 0.9, xs: xs, ys: ys)
+        ])
+        XCTAssertLessThan(wavy.count, 140)
+        XCTAssertGreaterThan(wavy.count, 4)
+    }
+
+    func testTheyDoNotBuildWithoutTheBlock() {
+        var world = World(seed: 1)
+        let screen = DeskScreen(id: "main", frame: RectD(x: 0, y: 0, w: 800, h: 600), floorY: 30, isMain: true)
+        _ = world.add(.yellow, screens: [screen])
+        world.buddies[0].x = 200
+        world.buddies[0].y = 30
+        world.buddies[0].nextIdea = 0
+        for _ in 0..<40 {
+            world.tick(dt: 0.05, screens: [screen], windows: [])
+        }
+        XCTAssertTrue(world.cubes.isEmpty)
+        XCTAssertNil(world.block)
     }
 
     private func deskScreens() -> [DeskScreen] {

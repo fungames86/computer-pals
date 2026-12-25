@@ -18,15 +18,20 @@ final class DeskSession: NSObject, ObservableObject {
 
     let overlay = OverlayHost()
     let inkBoard = InkBoard()
+    let solid = SolidBoard()
+    let dock = DockBorrow()
     var world = World(seed: UInt64(Date().timeIntervalSince1970))
     private var timer: Timer?
     private var windows: [DeskWindow] = []
     private var lastWindowFetch = Date.distantPast
     private var lastAccessCheck = Date.distantPast
     private var mission: Mission?
-    private var nextImpulse = Date().addingTimeInterval(8)
+    private var nextImpulse = Date().addingTimeInterval(100)
     private var monitors: [Any] = []
     private var menuOpen = false
+    private var doodleSerial: [Int: Int] = [:]
+    private var lastDrawStep: [Int: Int] = [:]
+    private var dockLook = Date.distantPast
     private var armingHold: Int?
     private var armPoint: NSPoint?
     private var panel: NSWindow?
@@ -38,6 +43,22 @@ final class DeskSession: NSObject, ObservableObject {
             CGRequestScreenCaptureAccess()
         }
         screenRecording = CGPreflightScreenCaptureAccess()
+        dock.restoreIfBorrowed()
+        if let app = AppList.best(matching: "Minecraft") {
+            inkBoard.blockImage = NSWorkspace.shared.icon(forFile: app.url.path)
+        }
+        if let settings = AppList.best(matching: "System Settings") ?? AppList.best(matching: "System Preferences") {
+            inkBoard.settingsImage = NSWorkspace.shared.icon(forFile: settings.url.path)
+        }
+        inkBoard.onCube = { [weak self] point in
+            guard let self else { return }
+            if self.world.undoBuild(atX: point.x, y: point.y) {
+                self.note = "That part is back to normal."
+            }
+        }
+        inkBoard.onBlock = { [weak self] _ in
+            self?.openHeldBlock()
+        }
         loadCast()
         buildPanel()
         buildStatusItem()
@@ -105,7 +126,7 @@ final class DeskSession: NSObject, ObservableObject {
             note = "Looking up \(raw)."
             NSWorkspace.shared.open(link)
             mission = .search(buddyID: id, before: before, until: Date().addingTimeInterval(8))
-            nextImpulse = Date().addingTimeInterval(30)
+            nextImpulse = Date().addingTimeInterval(120)
             syncEnabled()
         }
     }
@@ -120,7 +141,7 @@ final class DeskSession: NSObject, ObservableObject {
         if let known, let running = NSRunningApplication.runningApplications(withBundleIdentifier: known).first {
             mission = .app(pid: running.processIdentifier, buddyID: id, until: Date().addingTimeInterval(8))
         }
-        nextImpulse = Date().addingTimeInterval(30)
+        nextImpulse = Date().addingTimeInterval(120)
         NSWorkspace.shared.openApplication(at: app.url, configuration: config) { [weak self] running, error in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -182,13 +203,35 @@ final class DeskSession: NSObject, ObservableObject {
         resolveMission(screens: screens)
         if !paused { maybeAct(screens: screens) }
         world.paused = paused
+        solid.refresh()
+        world.toolSpots = solid.tools
+        if now.timeIntervalSince(dockLook) > 5 {
+            dockLook = now
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let pinned = self?.dockHasMinecraft() ?? false
+                DispatchQueue.main.async {
+                    self?.world.minecraftOnDock = pinned
+                }
+            }
+        }
+        let blocks = solid.windows()
+        world.setDrawingBlocks(blocks, stamp: solid.collisionStamp)
+        let scene = windows + world.drawingFloors
         let mouse = NSEvent.mouseLocation
-        world.tick(dt: 1.0 / 30.0, screens: screens, windows: windows, pointer: Pointer(x: mouse.x, y: mouse.y))
+        world.tick(dt: 1.0 / 30.0, screens: screens, windows: scene, pointer: Pointer(x: mouse.x, y: mouse.y))
+        syncSolidInk()
+        if world.block?.carrier != nil {
+            dock.takeIfNeeded()
+        } else {
+            dock.putBackIfNeeded()
+        }
         inkBoard.render(
             strokes: world.ink,
             cubes: world.cubes,
             block: world.block,
             pencil: world.pencil,
+            hoop: world.hoop,
+            ball: world.ball,
             screens: screens
         )
         overlay.render(world.buddies)
@@ -225,21 +268,24 @@ final class DeskSession: NSObject, ObservableObject {
     }
 
     private func maybeAct(screens: [DeskScreen]) {
-        guard mission == nil, Date() >= nextImpulse else { return }
-        guard let buddy = world.buddies.first(where: { if case .wander = $0.mode { return true }; return false }) else { return }
+        guard mission == nil, Date() >= nextImpulse, let wish = world.playWish else { return }
+        world.playWish = nil
+        nextImpulse = Date().addingTimeInterval(Double.random(in: 100...160))
+        guard world.buddies.contains(where: { $0.id == wish.buddyID }) else { return }
         let mine = Int32(getpid())
-        if let show = windows.first(where: { $0.isGame && $0.pid != mine })
-            ?? windows.first(where: { $0.isFront && $0.pid != mine && $0.frame.w > 240 }) {
-            gather(buddy.id, on: show, screens: screens, playing: show.isGame)
-            nextImpulse = Date().addingTimeInterval(26)
-            return
-        }
-        if Int.random(in: 0...1) == 0, let topic = lookUpIdeas.randomElement() {
-            lookUp(topic, buddy: buddy.id)
-        } else if let app = AppList.randomPlayable() {
-            launch(app, buddy: buddy.id, playing: true)
-        } else if let topic = lookUpIdeas.randomElement() {
-            lookUp(topic, buddy: buddy.id)
+        switch wish.kind {
+        case 0:
+            if let show = windows.first(where: { $0.isGame && $0.pid != mine && isStage($0) }) {
+                gather(wish.buddyID, on: show, screens: screens, playing: true)
+            }
+        case 1:
+            if let topic = lookUpIdeas.randomElement() {
+                lookUp(topic, buddy: wish.buddyID)
+            }
+        default:
+            if let app = AppList.randomPlayable() {
+                launch(app, buddy: wish.buddyID, playing: true)
+            }
         }
     }
 
@@ -257,6 +303,88 @@ final class DeskSession: NSObject, ObservableObject {
                 seconds: 22 + Double(index) * 3
             )
         }
+    }
+
+    private func isStage(_ window: DeskWindow) -> Bool {
+        if window.owner == solidLineOwner { return false }
+        return !window.owner.lowercased().contains("solid draw")
+    }
+
+    private func sceneWindows() -> [DeskWindow] {
+        windows + solid.windows()
+    }
+
+    private func syncSolidInk() {
+        if let id = world.pencil?.carrier,
+           let buddy = world.buddies.first(where: { $0.id == id }),
+           case .draw(_, _, let step) = buddy.mode,
+           let pencil = world.pencil {
+            if doodleSerial[id] == nil { doodleSerial[id] = 1 }
+            let previous = lastDrawStep[id] ?? -1
+            if step < previous {
+                doodleSerial[id, default: 1] += 1
+            }
+            lastDrawStep[id] = step
+            if step > 0 {
+                let serial = doodleSerial[id] ?? 1
+                let look = buddy.kind.look
+                solid.addPoint(
+                    id: 800_000 + id * 1_000 + serial,
+                    x: pencil.x,
+                    y: pencil.y,
+                    width: world.thickLines ? 28 : 14,
+                    red: look.red,
+                    green: look.green,
+                    blue: look.blue
+                )
+            }
+        }
+        if let eraserID = world.eraserCarrier,
+           let buddy = world.buddies.first(where: { $0.id == eraserID }) {
+            solid.erase(x: buddy.x, y: buddy.y + 36, radius: 26)
+        }
+    }
+
+    private func dockHasMinecraft() -> Bool {
+        guard let data = runDefaults(["export", "com.apple.dock", "-"]),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let apps = plist["persistent-apps"] as? [[String: Any]] else { return false }
+        return apps.contains { tile in
+            let data = tile["tile-data"] as? [String: Any]
+            let label = (data?["file-label"] as? String ?? "").lowercased()
+            let file = data?["file-data"] as? [String: Any]
+            let url = (file?["_CFURLString"] as? String ?? "").lowercased()
+            return label.contains("minecraft") || url.contains("minecraft")
+        }
+    }
+
+    private func runDefaults(_ args: [String]) -> Data? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        process.arguments = args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return nil
+        }
+        guard process.terminationStatus == 0 else { return nil }
+        return pipe.fileHandleForReading.readDataToEndOfFile()
+    }
+
+    func openHeldBlock() {
+        guard world.block?.carrier != nil else { return }
+        guard let app = AppList.best(matching: "Minecraft") else {
+            note = "Minecraft is not on this Mac."
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: app.url, configuration: config)
+        note = "They still have the block. Clicking it opens Minecraft."
     }
 
     /// Puts a pencil in one stick's hand. They draw only while they have it.
@@ -277,6 +405,15 @@ final class DeskSession: NSObject, ObservableObject {
         givePencil(to: id)
     }
 
+    func takePencilAway() {
+        guard world.pencil != nil else {
+            note = "Nobody has a pencil right now."
+            return
+        }
+        world.takePencilAway()
+        note = "The pencil is put away."
+    }
+
     @discardableResult
     private func mouse(_ event: NSEvent) -> Bool {
         if menuOpen { return false }
@@ -287,8 +424,16 @@ final class DeskSession: NSObject, ObservableObject {
             showMenu(for: id)
             return true
         case .leftMouseDown:
+            if world.holdingBlock(atX: point.x, y: point.y) {
+                openHeldBlock()
+                return true
+            }
+            if world.undoBuild(atX: point.x, y: point.y) {
+                note = "That part is back to normal."
+                return true
+            }
             if world.buddies.contains(where: { if case .onPointer = $0.mode { return true }; return false }) {
-                world.releaseLatches(screens: ScreenProbe.current(), windows: windows)
+                world.releaseLatches(screens: ScreenProbe.current(), windows: sceneWindows())
                 armingHold = nil
                 return true
             }
@@ -307,7 +452,7 @@ final class DeskSession: NSObject, ObservableObject {
             armingHold = nil
             let screens = ScreenProbe.current()
             if let buddy = world.buddies.first(where: { $0.id == id }), case .held = buddy.mode {
-                world.releaseHold(id: id, screens: screens, windows: windows)
+                world.releaseHold(id: id, screens: screens, windows: sceneWindows())
                 return true
             }
             if overlay.hit(point, buddies: world.buddies) == id {
@@ -352,7 +497,12 @@ final class DeskSession: NSObject, ObservableObject {
         climb.representedObject = NSNumber(value: id)
         menu.addItem(climb)
 
-        let pencil = NSMenuItem(title: "Give a pencil", action: #selector(handPencil(_:)), keyEquivalent: "")
+        let holdingPencil = world.pencil?.carrier == id
+        let pencil = NSMenuItem(
+            title: holdingPencil ? "Take the pencil" : "Give a pencil",
+            action: #selector(handPencil(_:)),
+            keyEquivalent: ""
+        )
         pencil.target = self
         pencil.representedObject = NSNumber(value: id)
         menu.addItem(pencil)
@@ -394,7 +544,7 @@ final class DeskSession: NSObject, ObservableObject {
         guard let id = (sender.representedObject as? NSNumber)?.intValue,
               let buddy = world.buddies.first(where: { $0.id == id }) else { return }
         let screens = ScreenProbe.current()
-        guard let job = ClimbPlanner.nearest(x: buddy.x, y: buddy.y, screens: screens, windows: windows) else {
+        guard let job = ClimbPlanner.nearest(x: buddy.x, y: buddy.y, screens: screens, windows: sceneWindows()) else {
             note = "No window close enough to climb."
             return
         }
@@ -403,7 +553,12 @@ final class DeskSession: NSObject, ObservableObject {
 
     @objc private func handPencil(_ sender: NSMenuItem) {
         guard let id = (sender.representedObject as? NSNumber)?.intValue else { return }
-        givePencil(to: id)
+        if world.pencil?.carrier == id {
+            world.takePencilAway()
+            note = "The pencil is put away."
+        } else {
+            givePencil(to: id)
+        }
     }
 
     @objc private func focusSearch(_ sender: NSMenuItem) {
@@ -553,10 +708,19 @@ struct ControlPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Button("Give a pencil") {
-                    session.givePencilToFirst()
+                HStack {
+                    Button("Give a pencil") {
+                        session.givePencilToFirst()
+                    }
+                    Button("Take the pencil") {
+                        session.takePencilAway()
+                    }
                 }
-                Text("Give a pencil and that stick starts drawing. If the Minecraft launcher is open, one of them takes a block from it, mines, and builds.")
+                Text("Give a pencil and that stick draws. Take the pencil puts it away. Open Solid Draw to make lines they can stand on. They can take the pencil, marker, or eraser on its side.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("If Minecraft is on the Dock, one of them picks up that launcher icon. It leaves the Dock while they build, then they put it back in the same spot. Click a block they placed and that spot goes back. Click the one in their hand and Minecraft still opens.")
+                Text("They open an app or a search when they feel like playing, not all the time. Sometimes they pull a hoop out from the side and play basketball. The ball is the Settings icon. They bounce it, then shoot. Lines you draw in Solid Draw are solid, so they stop and turn instead of walking through them.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 

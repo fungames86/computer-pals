@@ -60,8 +60,14 @@ final class StickCanvas: NSView {
 
     /// Two-part arms and legs, so a walk has knees and a sit has a lap.
     private func drawLiving(buddy: Buddy, origin: CGPoint, phase: CGFloat, facing: CGFloat, color: NSColor, look: StickLook) {
-        let step = sin(phase)
         let pose = buddy.pose == .ceiling ? StickPose.walk : buddy.pose
+        let step: CGFloat
+        switch pose {
+        case .fall, .spar, .shoot:
+            step = phase
+        default:
+            step = sin(phase)
+        }
         let bend = bodyBend(pose: pose, step: step)
         let hip = CGPoint(x: origin.x, y: origin.y + 44 - bend.drop)
         let spine: CGFloat
@@ -173,6 +179,30 @@ final class StickCanvas: NSView {
                 armA: 2.2, elbowA: 0.4, armB: 2.05, elbowB: 0.45,
                 drop: -lift, lean: 0
             )
+        case .fall:
+            let flail = sin(step * 9)
+            return Bend(
+                thighA: 0.95, shinA: 1.15, thighB: -0.45, shinB: 0.85,
+                armA: 2.45 + flail * 0.35, elbowA: 0.12,
+                armB: 2.15 - flail * 0.4, elbowB: 0.35,
+                drop: 0, lean: 12
+            )
+        case .spar:
+            let snap = pow(max(0, sin(step)), 2)
+            return Bend(
+                thighA: 0.55, shinA: 0.7, thighB: -0.2, shinB: 0.32,
+                armA: 0.35 + snap * 1.5, elbowA: 1.15 * (1 - snap),
+                armB: 1.9, elbowB: 1.05,
+                drop: 6, lean: 5 + snap * 10
+            )
+        case .shoot:
+            let bounce = abs(sin(step))
+            return Bend(
+                thighA: 0.62, shinA: 0.9, thighB: -0.16, shinB: 0.4,
+                armA: 0.2 + bounce * 2.35, elbowA: 0.2 + 0.85 * (1 - bounce),
+                armB: 0.55, elbowB: 0.4,
+                drop: 8 * (1 - bounce), lean: 4
+            )
         case .wave:
             let wave = waveBend(step: Double(step))
             return Bend(
@@ -188,12 +218,6 @@ final class StickCanvas: NSView {
                 armA: 1.2, elbowA: 0.15, armB: 0.35, elbowB: 0.2,
                 drop: 0, lean: 2
             )
-        case .spar:
-            return Bend(
-                thighA: 0.28, shinA: 0.35, thighB: -0.22, shinB: 0.2,
-                armA: sin(step * 3) * 1.1 + 0.8, elbowA: 0.7, armB: cos(step * 3) * 1.0 + 0.6, elbowB: 0.65,
-                drop: 4, lean: 3
-            )
         case .watch:
             return Bend(
                 thighA: 0.06, shinA: 0.04, thighB: -0.05, shinB: 0.04,
@@ -207,7 +231,7 @@ final class StickCanvas: NSView {
                 drop: 0, lean: 3
             )
         case .walk, .climb, .mantle, .wall, .ceiling:
-            return gait(step: step, swing: 0.58, lift: 0.38, arm: 1.05)
+            return gait(step: step, swing: 0.7, lift: 0.48, arm: 1.28)
         }
     }
 
@@ -217,10 +241,10 @@ final class StickCanvas: NSView {
         return Bend(
             thighA: CGFloat(bend.thighA), shinA: CGFloat(bend.shinA),
             thighB: CGFloat(bend.thighB), shinB: CGFloat(bend.shinB),
-            armA: -step * arm, elbowA: 0.04,
-            armB: step * arm, elbowB: 0.04,
+            armA: -step * arm, elbowA: 0.08,
+            armB: step * arm, elbowB: 0.08,
             drop: CGFloat(bend.drop),
-            lean: 2
+            lean: step * 4
         )
     }
 
@@ -268,7 +292,12 @@ final class StickCanvas: NSView {
         case .highFive:
             swings = (0.12, -0.12, 1.15, 0.35)
         case .spar:
-            swings = (0.18, -0.18, sin(phase) * 1.2, sin(phase + 1.7) * 1.2)
+            swings = (0.4, -0.15, sin(phase) * 1.4, 1.8)
+        case .fall:
+            swings = (0.8, -0.4, 2.4, 2.1)
+        case .shoot:
+            let bounce = abs(sin(phase))
+            swings = (0.5, -0.15, 0.2 + bounce * 2.35, 0.55)
         case .dangle:
             swings = (0.42, -0.28, 2.65, 2.45)
         case .draw:
@@ -348,9 +377,12 @@ final class OverlayHost {
     }
 
     private var panes: [Int: Pane] = [:]
+    private var frameCount = 0
     var clickThrough = true
 
     func render(_ buddies: [Buddy]) {
+        frameCount += 1
+        let lift = frameCount % 45 == 0
         let alive = Set(buddies.map(\.id))
         for id in panes.keys.filter({ !alive.contains($0) }) {
             panes[id]?.panel.orderOut(nil)
@@ -366,11 +398,16 @@ final class OverlayHost {
                 width: Self.windowSize.width,
                 height: Self.windowSize.height
             )
-            pane.panel.setFrame(placed, display: false)
+            let frame = pane.panel.frame
+            if abs(frame.origin.x - placed.origin.x) > 0.4 || abs(frame.origin.y - placed.origin.y) > 0.4 {
+                pane.panel.setFrame(placed, display: false)
+            }
             pane.panel.ignoresMouseEvents = clickThrough
             pane.canvas.buddy = buddy
             pane.canvas.needsDisplay = true
-            pane.panel.orderFrontRegardless()
+            if !pane.panel.isVisible || lift {
+                pane.panel.orderFrontRegardless()
+            }
         }
     }
 
@@ -421,10 +458,15 @@ final class OverlayHost {
     }
 }
 
-/// Click-through sheet for doodles and the pencil. It sits behind the sticks.
+/// Sheet for doodles, built blocks, and the pencil. Clicks land on blocks. Empty space passes through.
 final class InkBoard {
     private let panel: NSPanel
     private let canvas: InkCanvas
+    private var frameCount = 0
+    var blockImage: NSImage?
+    var settingsImage: NSImage?
+    var onCube: ((NSPoint) -> Void)?
+    var onBlock: ((NSPoint) -> Void)?
 
     init() {
         panel = NSPanel(
@@ -446,8 +488,17 @@ final class InkBoard {
         panel.contentView = canvas
     }
 
-    func render(strokes: [InkStroke], cubes: [BuiltCube], block: CarryBlock?, pencil: Pencil?, screens: [DeskScreen]) {
-        guard !screens.isEmpty, !strokes.isEmpty || !cubes.isEmpty || block != nil || pencil != nil else {
+    func render(
+        strokes: [InkStroke],
+        cubes: [BuiltCube],
+        block: CarryBlock?,
+        pencil: Pencil?,
+        hoop: Hoop?,
+        ball: GameBall?,
+        screens: [DeskScreen]
+    ) {
+        let busy = !strokes.isEmpty || !cubes.isEmpty || block != nil || pencil != nil || hoop != nil || ball != nil
+        guard !screens.isEmpty, busy else {
             panel.orderOut(nil)
             return
         }
@@ -462,14 +513,46 @@ final class InkBoard {
             maxY = max(maxY, screen.frame.maxY)
         }
         let frame = NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
-        panel.setFrame(frame, display: false)
+        let moved = abs(panel.frame.origin.x - frame.origin.x) > 0.5
+            || abs(panel.frame.origin.y - frame.origin.y) > 0.5
+            || abs(panel.frame.width - frame.width) > 0.5
+            || abs(panel.frame.height - frame.height) > 0.5
+        if moved {
+            panel.setFrame(frame, display: false)
+        }
         canvas.origin = CGPoint(x: minX, y: minY)
+        let inkToken = strokes.reduce(0) { $0 + $1.xs.count + $1.ys.count }
+        frameCount += 1
+        let structureChanged = inkToken != canvas.inkToken
+            || canvas.cubes.count != cubes.count
+            || canvas.block?.x != block?.x
+            || canvas.block?.y != block?.y
+            || canvas.pencil?.x != pencil?.x
+            || canvas.pencil?.y != pencil?.y
+            || moved
+            || !panel.isVisible
         canvas.strokes = strokes
         canvas.cubes = cubes
         canvas.block = block
         canvas.pencil = pencil
-        canvas.needsDisplay = true
-        panel.orderFrontRegardless()
+        canvas.blockImage = blockImage
+        canvas.settingsImage = settingsImage
+        canvas.hoop = hoop
+        canvas.ball = ball
+        canvas.onCube = onCube
+        canvas.onBlock = onBlock
+        canvas.inkToken = inkToken
+        if structureChanged {
+            canvas.needsDisplay = true
+            canvas.rememberMotion()
+        } else {
+            canvas.invalidateMotion()
+        }
+        let accepts = !cubes.isEmpty || block != nil
+        panel.ignoresMouseEvents = !accepts
+        if !panel.isVisible || frameCount % 45 == 0 {
+            panel.orderFrontRegardless()
+        }
     }
 }
 
@@ -479,8 +562,57 @@ final class InkCanvas: NSView {
     var cubes: [BuiltCube] = []
     var block: CarryBlock?
     var pencil: Pencil?
+    var blockImage: NSImage?
+    var settingsImage: NSImage?
+    var hoop: Hoop?
+    var ball: GameBall?
+    var inkToken = -1
+    var onCube: ((NSPoint) -> Void)?
+    var onBlock: ((NSPoint) -> Void)?
+    private var lastBallRect: NSRect?
+    private var lastHoopRect: NSRect?
+    private var smallSettings: NSImage?
 
     override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let screen = CGPoint(x: local.x + origin.x, y: local.y + origin.y)
+        if blockHit(screen) || cubeHit(screen) != nil {
+            return self
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        let screen = NSPoint(x: local.x + origin.x, y: local.y + origin.y)
+        if blockHit(screen) {
+            onBlock?(screen)
+            return
+        }
+        if cubeHit(screen) != nil {
+            onCube?(screen)
+        }
+    }
+
+    private func blockHit(_ screen: CGPoint) -> Bool {
+        guard let block else { return false }
+        let x = Double(screen.x)
+        let y = Double(screen.y)
+        return abs(block.x - x) <= 18 && y >= block.y - 8 && y <= block.y + 28
+    }
+
+    private func cubeHit(_ screen: CGPoint) -> Int? {
+        let x = Double(screen.x)
+        let y = Double(screen.y)
+        for (index, cube) in cubes.enumerated() {
+            if abs(cube.x - x) <= 16 && y >= cube.y - 8 && y <= cube.y + 26 {
+                return index
+            }
+        }
+        return nil
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         for stroke in strokes where stroke.xs.count == stroke.ys.count && !stroke.xs.isEmpty {
@@ -501,6 +633,12 @@ final class InkCanvas: NSView {
         if let block {
             drawCube(at: CGPoint(x: block.x - origin.x, y: block.y - origin.y))
         }
+        if let hoop {
+            drawHoop(hoop)
+        }
+        if let ball {
+            drawBall(ball)
+        }
         if let pencil {
             let tip = CGPoint(x: pencil.x - origin.x, y: pencil.y - origin.y)
             let tail = CGPoint(x: tip.x - 28, y: tip.y - 6)
@@ -516,9 +654,111 @@ final class InkCanvas: NSView {
         }
     }
 
+    private func drawHoop(_ hoop: Hoop) {
+        let rim = CGPoint(x: hoop.x - origin.x, y: hoop.rimY - origin.y)
+        let foot = CGPoint(x: hoop.anchorX - origin.x, y: hoop.floorY - origin.y)
+        let pole = NSBezierPath()
+        pole.move(to: foot)
+        pole.line(to: CGPoint(x: rim.x, y: foot.y))
+        pole.line(to: rim)
+        pole.lineWidth = 4
+        NSColor(calibratedWhite: 0.25, alpha: 1).setStroke()
+        pole.stroke()
+        let ring = NSBezierPath(ovalIn: CGRect(x: rim.x - 16, y: rim.y - 6, width: 32, height: 12))
+        ring.lineWidth = 3
+        NSColor(calibratedRed: 0.95, green: 0.45, blue: 0.1, alpha: 1).setStroke()
+        ring.stroke()
+        NSColor(calibratedWhite: 0.95, alpha: 0.85).setStroke()
+        for index in 0..<4 {
+            let net = NSBezierPath()
+            let x = rim.x - 12 + CGFloat(index) * 8
+            net.move(to: CGPoint(x: x, y: rim.y - 2))
+            net.line(to: CGPoint(x: rim.x + CGFloat(index - 2) * 3, y: rim.y - 18))
+            net.lineWidth = 1
+            net.stroke()
+        }
+    }
+
+    /// Repaints only the ball and the hoop. The big clear panel stays put the rest of the time.
+    func rememberMotion() {
+        lastBallRect = ball.map(ballBounds)
+        lastHoopRect = hoop.map(hoopBounds)
+    }
+
+    func invalidateMotion() {
+        let previousBall = lastBallRect
+        let previousHoop = lastHoopRect
+        rememberMotion()
+        if let previousBall { setNeedsDisplay(previousBall) }
+        if let previousHoop { setNeedsDisplay(previousHoop) }
+        if let lastBallRect, lastBallRect != previousBall { setNeedsDisplay(lastBallRect) }
+        if let lastHoopRect, lastHoopRect != previousHoop { setNeedsDisplay(lastHoopRect) }
+    }
+
+    private func ballBounds(_ ball: GameBall) -> NSRect {
+        let pad: CGFloat = 26
+        return NSRect(
+            x: ball.x - origin.x - pad,
+            y: ball.y - origin.y - pad,
+            width: pad * 2,
+            height: pad * 2 + 8
+        )
+    }
+
+    private func hoopBounds(_ hoop: Hoop) -> NSRect {
+        let minX = min(hoop.anchorX, hoop.x) - origin.x - 24
+        let maxX = max(hoop.anchorX, hoop.x) - origin.x + 24
+        let minY = hoop.floorY - origin.y - 8
+        let maxY = hoop.rimY - origin.y + 20
+        return NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+    }
+
+    private func ballIcon() -> NSImage? {
+        guard let settingsImage else {
+            smallSettings = nil
+            return nil
+        }
+        if let smallSettings { return smallSettings }
+        let side: CGFloat = 32
+        let icon = NSImage(size: NSSize(width: side, height: side))
+        icon.lockFocus()
+        settingsImage.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        icon.unlockFocus()
+        smallSettings = icon
+        return icon
+    }
+
+    private func drawBall(_ ball: GameBall) {
+        let size: CGFloat = 22
+        let floor = hoop?.floorY ?? ball.y
+        let lift = CGFloat(ball.y - floor)
+        let near = max(0, min(1, (28 - lift) / 18))
+        let squash = 1 - near * 0.16
+        let stretch = 1 + near * 0.08
+        let center = CGPoint(x: ball.x - origin.x, y: ball.y - origin.y + size / 2)
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: center.x, yBy: center.y)
+        transform.rotate(byRadians: CGFloat(ball.spin))
+        transform.scaleX(by: stretch, yBy: squash)
+        transform.concat()
+        let rect = CGRect(x: -size / 2, y: -size / 2, width: size, height: size)
+        if let icon = ballIcon() {
+            icon.draw(in: rect)
+        } else {
+            NSColor(calibratedRed: 0.95, green: 0.55, blue: 0.12, alpha: 1).setFill()
+            NSBezierPath(ovalIn: rect).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
     private func drawCube(at point: CGPoint) {
-        let size: CGFloat = 18
+        let size: CGFloat = 22
         let rect = CGRect(x: point.x - size / 2, y: point.y, width: size, height: size)
+        if let blockImage {
+            blockImage.draw(in: rect)
+            return
+        }
         NSColor(calibratedRed: 0.62, green: 0.40, blue: 0.22, alpha: 1).setFill()
         NSBezierPath(rect: rect).fill()
         NSColor(calibratedRed: 0.42, green: 0.72, blue: 0.28, alpha: 1).setFill()

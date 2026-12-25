@@ -29,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        session.dock.putBackIfNeeded()
+    }
 }
 
 let app = NSApplication.shared

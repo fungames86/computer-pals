@@ -34,12 +34,94 @@ public struct World {
     public var ink: [InkStroke] = []
     public var block: CarryBlock?
     public var cubes: [BuiltCube] = []
+    /// Pencil, eraser, and marker buttons from Solid Draw, in screen points.
+    public var toolSpots: [ToolSpot] = []
+    /// The marker draws a thicker solid line than the pencil.
+    public var thickLines = false
+    public var eraserCarrier: Int?
+    public var hoop: Hoop?
+    public var ball: GameBall?
+    /// When the next shot leaves their hand. Negative until they reach the hoop.
+    var nextShot: Double = -1
+    /// Windows from the latest tick, so a walk can stop at a drawing.
+    var sceneWindows: [DeskWindow] = []
+    /// Flat drawing pieces they can still stand on. The chunky blockers stay in the grid.
+    public private(set) var drawingFloors: [DeskWindow] = []
+    public var drawingStamp = -1
+    /// Ignore a second wall-turn until this time, so a scribbled line does not spin them.
+    var wallCalmUntil: Double = 0
+    var solidCells: [Int: [RectD]] = [:]
+    /// Set when someone is bored and feels like playing or looking something up.
+    public var playWish: PlayWish?
+    /// True when the Minecraft launcher icon is sitting in the Dock.
+    public var minecraftOnDock = false
+    /// They wait this long before taking the launcher icon again.
+    public var blockCooldownUntil: Double = 0
+    var returnBlockAt: Double?
     public private(set) var nextID = 1
     var rng: SplitMix64
     var pointer: Pointer?
 
     public init(seed: UInt64 = 1) {
         self.rng = SplitMix64(seed: seed)
+    }
+
+    /// Stores drawing collision in a grid so a walk checks nearby ink only.
+    /// Flat pieces are kept separately so they can still be floors.
+    public mutating func setDrawingBlocks(_ blocks: [DeskWindow], stamp: Int) {
+        guard stamp != drawingStamp else { return }
+        drawingStamp = stamp
+        solidCells.removeAll(keepingCapacity: true)
+        var floors: [DeskWindow] = []
+        for block in blocks {
+            let frame = block.frame
+            let x0 = Int(floor(frame.minX / 96))
+            let x1 = min(Int(floor(frame.maxX / 96)), x0 + 30)
+            let y0 = Int(floor(frame.minY / 140))
+            let y1 = min(Int(floor(frame.maxY / 140)), y0 + 6)
+            if x1 >= x0, y1 >= y0 {
+                for x in x0...x1 {
+                    for y in y0...y1 {
+                        solidCells[x &* 4096 &+ y, default: []].append(frame)
+                    }
+                }
+            }
+            if frame.h < 40, frame.w >= 72 {
+                floors.append(block)
+            }
+        }
+        drawingFloors = floors
+    }
+
+    private func nearbySolids(fromX: Double, toX: Double, feetY: Double) -> [RectD] {
+        let x0 = Int(floor((min(fromX, toX) - 24) / 96))
+        let x1 = Int(floor((max(fromX, toX) + 24) / 96))
+        let y0 = Int(floor(feetY / 140))
+        let y1 = Int(floor((feetY + 100) / 140))
+        if x0 == x1, y0 == y1 {
+            return solidCells[x0 &* 4096 &+ y0] ?? []
+        }
+        var rects: [RectD] = []
+        if x1 >= x0, y1 >= y0 {
+            for x in x0...x1 {
+                for y in y0...y1 {
+                    if let bucket = solidCells[x &* 4096 &+ y] {
+                        rects.append(contentsOf: bucket)
+                    }
+                }
+            }
+        }
+        return rects
+    }
+
+    private func halt(fromX: Double, toX: Double, feetY: Double) -> Double {
+        if solidCells.isEmpty {
+            return drawingStop(fromX: fromX, toX: toX, feetY: feetY, windows: sceneWindows)
+        }
+        let solids = nearbySolids(fromX: fromX, toX: toX, feetY: feetY)
+        // A packed scribble is not a wall. Testing every box there is what made the desktop stutter.
+        if solids.count > 40 { return toX }
+        return drawingStop(fromX: fromX, toX: toX, feetY: feetY, solids: solids)
     }
 
     @discardableResult
@@ -114,12 +196,46 @@ public struct World {
     public mutating func givePencil(to id: Int) {
         guard let i = index(id) else { return }
         if block?.carrier == id {
-            block?.x = buddies[i].x
-            block?.y = buddies[i].y
-            block?.carrier = nil
+            block = nil
+            returnBlockAt = nil
+            blockCooldownUntil = time + 20
+        }
+        if eraserCarrier == id {
+            eraserCarrier = nil
         }
         pencil = Pencil(x: buddies[i].x + 16, y: buddies[i].y + 68, carrier: id)
         startDraw(i)
+    }
+
+    /// Puts away a pencil you gave them. They stop drawing.
+    public mutating func takePencilAway() {
+        let holder = pencil?.carrier
+        pencil = nil
+        thickLines = false
+        guard let holder, let i = index(holder) else { return }
+        switch buddies[i].mode {
+        case .draw, .holdPencil, .fetchPencil:
+            buddies[i].mode = .wander
+            buddies[i].nextIdea = time + 0.6
+        default:
+            break
+        }
+    }
+
+    /// Removes built blocks under a click so that spot looks normal again.
+    @discardableResult
+    public mutating func undoBuild(atX x: Double, y: Double) -> Bool {
+        let before = cubes.count
+        cubes.removeAll { cube in
+            abs(cube.x - x) <= 16 && y >= cube.y - 8 && y <= cube.y + 26
+        }
+        return cubes.count < before
+    }
+
+    /// True when the click is on the launcher block in their hand.
+    public func holdingBlock(atX x: Double, y: Double) -> Bool {
+        guard let block else { return false }
+        return abs(block.x - x) <= 18 && y >= block.y - 8 && y <= block.y + 28
     }
 
     public mutating func hold(id: Int, x: Double, y: Double) {
@@ -162,11 +278,15 @@ public struct World {
             pencil?.x = buddies[i].x
             pencil?.y = buddies[i].y
             pencil?.carrier = nil
+            thickLines = false
+        }
+        if eraserCarrier == buddies[i].id {
+            eraserCarrier = nil
         }
         if block?.carrier == buddies[i].id {
-            block?.x = buddies[i].x
-            block?.y = buddies[i].y
-            block?.carrier = nil
+            block = nil
+            returnBlockAt = nil
+            blockCooldownUntil = time + 20
         }
     }
 
@@ -183,6 +303,13 @@ public struct World {
         let dt = min(max(rawDt, 0), 0.05)
         time += dt
         self.pointer = pointer
+        sceneWindows = windows
+        if let at = returnBlockAt, time >= at {
+            returnBlockAt = nil
+            block = nil
+            blockCooldownUntil = time + 30
+        }
+        flyBall(dt)
         ink.removeAll { time - $0.born > 40 }
         if ink.count > 24 {
             ink.removeFirst(ink.count - 24)
@@ -197,6 +324,24 @@ public struct World {
         pairUp()
         for i in buddies.indices {
             update(i, dt: dt, screens: screens, windows: windows)
+            if pencil?.carrier == buddies[i].id {
+                switch buddies[i].mode {
+                case .draw, .held, .onPointer:
+                    break
+                default:
+                    let facing = buddies[i].direction >= 0 ? 1.0 : -1.0
+                    pencil?.x = buddies[i].x + facing * 18
+                    pencil?.y = buddies[i].y + 68
+                }
+            }
+            if block?.carrier == buddies[i].id {
+                switch buddies[i].mode {
+                case .held, .onPointer:
+                    break
+                default:
+                    parkBlock(i)
+                }
+            }
             applyPose(i)
         }
     }
@@ -255,7 +400,14 @@ public struct World {
                 restoreAfterCrossing(i)
             } else {
                 let p = min(max(next, 0), 1)
-                buddies[i].x = fromX + (toX - fromX) * p
+                let nextX = fromX + (toX - fromX) * p
+                let sameScreen = screen(atX: fromX, feetY: fromY, screens: screens)?.id
+                    == screen(atX: toX, feetY: toY, screens: screens)?.id
+                if sameScreen {
+                    buddies[i].x = halt(fromX: buddies[i].x, toX: nextX, feetY: buddies[i].y)
+                } else {
+                    buddies[i].x = nextX
+                }
                 buddies[i].y = fromY + (toY - fromY) * p
                 buddies[i].mode = .hop(fromX: fromX, fromY: fromY, toX: toX, toY: toY, t: p)
                 buddies[i].phase += dt * 7
@@ -263,11 +415,12 @@ public struct World {
         case .jump(let fromX, let fromY, let toX, let toY, let t, let next):
             let p = min(1, t + dt / 0.34)
             let s = p * p * (3 - 2 * p)
-            buddies[i].x = fromX + (toX - fromX) * s
+            let nextX = fromX + (toX - fromX) * s
+            buddies[i].x = halt(fromX: buddies[i].x, toX: nextX, feetY: buddies[i].y)
             buddies[i].y = fromY + (toY - fromY) * s
             buddies[i].lift = 0
             if p >= 1 {
-                buddies[i].x = toX
+                buddies[i].x = halt(fromX: buddies[i].x, toX: toX, feetY: toY)
                 buddies[i].y = toY
                 switch next {
                 case .climb(let job):
@@ -376,6 +529,12 @@ public struct World {
             creep(i, until: until, dt: dt, screens: screens)
         case .run(let until):
             run(i, until: until, dt: dt, screens: screens)
+        case .pop(let edgeX, let floorY, let inward, let until, let hiding):
+            popOut(i, edgeX: edgeX, floorY: floorY, inward: inward, until: until, hiding: hiding, dt: dt, screens: screens)
+        case .aboutFace(let until, let face):
+            aboutFace(i, until: until, face: face, dt: dt, screens: screens)
+        case .hoop(let until):
+            playHoop(i, until: until, dt: dt, screens: screens)
         case .wall(let until):
             scaleWall(i, until: until, dt: dt, screens: screens, windows: windows)
         case .ceiling(let until):
@@ -510,17 +669,41 @@ public struct World {
             beginFall(i, left: nil, screens: screens, windows: windows)
             return
         }
-        if let launcher = windows.first(where: { isMinecraftLauncher($0.owner) }),
+        if time >= blockCooldownUntil,
            block == nil,
            pencil?.carrier != buddies[i].id,
-           closestWanderer(toX: launcher.frame.midX) == buddies[i].id {
-            buddies[i].mode = .fetchBlock(windowID: launcher.id)
-            buddies[i].direction = launcher.frame.midX >= buddies[i].x ? 1 : -1
-            return
+           eraserCarrier != buddies[i].id {
+            var launcher: DeskWindow?
+            for window in windows {
+                if window.owner == solidLineOwner { break }
+                if isMinecraftLauncher(window.owner) {
+                    launcher = window
+                    break
+                }
+            }
+            if let launcher,
+               closestWanderer(toX: launcher.frame.midX) == buddies[i].id {
+                buddies[i].mode = .fetchBlock(windowID: launcher.id)
+                buddies[i].direction = launcher.frame.midX >= buddies[i].x ? 1 : -1
+                return
+            }
+            if minecraftOnDock,
+               let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens),
+               closestWanderer(toX: here.frame.midX) == buddies[i].id {
+                buddies[i].mode = .fetchBlock(windowID: -2)
+                buddies[i].direction = here.frame.midX >= buddies[i].x ? 1 : -1
+                return
+            }
         }
         if let block, block.carrier == nil, closestWanderer(toX: block.x) == buddies[i].id {
             buddies[i].mode = .fetchBlock(windowID: -1)
             buddies[i].direction = block.x >= buddies[i].x ? 1 : -1
+            return
+        }
+        if reachForTool(i) {
+            return
+        }
+        if eraserCarrier == buddies[i].id, rubDrawing(i, windows: windows) {
             return
         }
         if let pointer, hypot(pointer.x - buddies[i].x, pointer.y - buddies[i].y) < 120, rng.chance(0.02) {
@@ -528,7 +711,7 @@ public struct World {
             return
         }
         if time >= buddies[i].nextIdea {
-            buddies[i].nextIdea = time + Double(rng.int(3...6))
+            buddies[i].nextIdea = time + Double(rng.int(8...16))
             if let pointer, abs(pointer.x - buddies[i].x) < 640, rng.chance(0.2) {
                 buddies[i].mode = .chasePointer(until: time + 3.5)
                 buddies[i].direction = pointer.x >= buddies[i].x ? 1 : -1
@@ -544,16 +727,35 @@ public struct World {
                 return
             }
             if block?.carrier == buddies[i].id {
-                if (block?.stock ?? 0) > 0 {
-                    startBuild(i)
-                } else {
-                    startMine(i)
+                if returnBlockAt == nil {
+                    if (block?.stock ?? 0) > 0 {
+                        startBuild(i)
+                    } else {
+                        startMine(i)
+                    }
                 }
                 return
             }
             // The same kinds of ideas as a desktop-pet pack: sit, lie down, creep,
             // run, look at the mouse, climb a wall, climb a window, or fight.
             let roll = rng.int(0...99)
+            if roll >= 98, playWish == nil {
+                playWish = PlayWish(buddyID: buddies[i].id, kind: rng.int(0...2))
+            }
+            if roll < 6, hoop == nil, startBasketball(i, screens: screens) {
+                return
+            }
+            if roll < 18 {
+                let face: Double = buddies[i].direction >= 0 ? -1 : 1
+                buddies[i].mode = .aboutFace(until: time + 0.42, face: face)
+                return
+            }
+            if roll < 24, startPop(i, screens: screens) {
+                return
+            }
+            if roll < 36, hopOntoDrawing(i, windows: windows) {
+                return
+            }
             if roll < 14 {
                 buddies[i].mode = .sit(until: time + Double(rng.int(2...5)))
                 return
@@ -578,8 +780,9 @@ public struct World {
             if roll < 70, grabScreenWall(i, screens: screens) {
                 return
             }
+            let punchable = windows.filter { $0.owner != solidLineOwner && $0.frame.h > 80 }
             if roll < 78,
-               let window = windows.min(by: { abs($0.frame.midX - buddies[i].x) < abs($1.frame.midX - buddies[i].x) }) {
+               let window = punchable.min(by: { abs($0.frame.midX - buddies[i].x) < abs($1.frame.midX - buddies[i].x) }) {
                 buddies[i].mode = .brawl(windowID: window.id, until: time + 3.2, punching: false)
                 return
             }
@@ -620,10 +823,175 @@ public struct World {
             screens: screens
         )
         buddies[i].resume = nil
+        if case .walk(_, _, let direction) = move, direction != buddies[i].direction {
+            buddies[i].mode = .aboutFace(until: time + 0.48, face: direction)
+            buddies[i].nextIdea = time + Double(rng.int(8...14))
+            return
+        }
         apply(move, to: i)
         if case .wander = buddies[i].mode {
             buddies[i].phase += dt * 7.2
         }
+    }
+
+    private mutating func aboutFace(_ i: Int, until: Double, face: Double, dt: Double, screens: [DeskScreen]) {
+        if time >= until {
+            buddies[i].direction = face
+            buddies[i].mode = .wander
+            buddies[i].nextIdea = max(buddies[i].nextIdea, time + Double(rng.int(6...12)))
+            return
+        }
+        let left = until - time
+        if left > 0.2 {
+            buddies[i].phase += dt * 2.2
+            return
+        }
+        buddies[i].direction = face
+        if let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens) {
+            let lo = here.frame.minX + StickMetrics.edgeMargin
+            let hi = here.frame.maxX - StickMetrics.edgeMargin
+            let next = buddies[i].x + face * StickMetrics.walkSpeed * 0.55 * dt
+            let clamped = min(max(next, lo), hi)
+            buddies[i].x = halt(fromX: buddies[i].x, toX: clamped, feetY: buddies[i].y)
+            buddies[i].y = here.floorY
+        }
+        buddies[i].mode = .aboutFace(until: until, face: face)
+        buddies[i].phase += dt * 6
+    }
+
+    private mutating func startBasketball(_ i: Int, screens: [DeskScreen]) -> Bool {
+        guard pencil?.carrier != buddies[i].id, block?.carrier != buddies[i].id else { return false }
+        guard let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens) else { return false }
+        guard abs(buddies[i].y - here.floorY) < 30 else { return false }
+        let goLeft = abs(buddies[i].x - here.frame.minX) <= abs(buddies[i].x - here.frame.maxX)
+        let anchor = goLeft ? here.frame.minX : here.frame.maxX
+        let inward: Double = goLeft ? 1 : -1
+        hoop = Hoop(anchorX: anchor, inward: inward, floorY: here.floorY, slide: 0, until: time + 14, away: false)
+        ball = nil
+        nextShot = -1
+        buddies[i].mode = .hoop(until: time + 14)
+        buddies[i].direction = inward
+        return true
+    }
+
+    private mutating func playHoop(_ i: Int, until: Double, dt: Double, screens: [DeskScreen]) {
+        guard var court = hoop else {
+            buddies[i].mode = .wander
+            buddies[i].nextIdea = time + 2
+            return
+        }
+        if time >= until {
+            court.away = true
+        }
+        if court.away {
+            court.slide = max(0, court.slide - dt * 1.6)
+            hoop = court
+            if court.slide <= 0.02 {
+                hoop = nil
+                ball = nil
+                nextShot = -1
+                buddies[i].mode = .wander
+                buddies[i].nextIdea = time + 3
+            }
+            return
+        }
+        court.slide = min(1, court.slide + dt * 1.8)
+        hoop = court
+        let spot = court.x - court.inward * 78
+        if abs(buddies[i].x - spot) > 18 {
+            buddies[i].direction = spot >= buddies[i].x ? 1 : -1
+            let move = floorStep(
+                x: buddies[i].x,
+                y: buddies[i].y,
+                direction: buddies[i].direction,
+                distance: StickMetrics.walkSpeed * dt,
+                screens: screens
+            )
+            apply(move, to: i)
+            if case .hop = buddies[i].mode { return }
+            if case .aboutFace = buddies[i].mode { return }
+            buddies[i].mode = .hoop(until: until)
+            if ball?.shooting == true {
+                buddies[i].phase = Double.pi / 2
+            } else {
+                buddies[i].phase += dt * 8
+                dribbleBall(at: i, floorY: court.floorY, inward: buddies[i].direction)
+            }
+            return
+        }
+        buddies[i].x = halt(fromX: buddies[i].x, toX: spot, feetY: court.floorY)
+        buddies[i].y = court.floorY
+        buddies[i].direction = court.inward
+        if ball?.shooting == true {
+            buddies[i].phase = Double.pi / 2
+            return
+        }
+        buddies[i].phase += dt * 8
+        dribbleBall(at: i, floorY: court.floorY, inward: court.inward)
+        if nextShot < 0 {
+            nextShot = time + 1.15
+        }
+        guard time >= nextShot else { return }
+        let trick = rng.chance(0.45)
+        let flight = trick ? 0.85 : 0.55
+        let startX = buddies[i].x + 14 * court.inward
+        let startY = court.floorY + 76
+        let gravity = 980.0
+        let rise = court.rimY - startY
+        ball = GameBall(
+            x: startX,
+            y: startY,
+            vx: (court.x - startX) / flight,
+            vy: (rise + 0.5 * gravity * flight * flight) / flight,
+            shooting: true,
+            spin: buddies[i].phase
+        )
+        nextShot = time + 2.3
+        buddies[i].phase = Double.pi / 2
+    }
+
+    /// Bounces the Settings ball from the floor up into their hand.
+    private mutating func dribbleBall(at i: Int, floorY: Double, inward: Double) {
+        let bounce = abs(sin(buddies[i].phase))
+        let low = floorY + 14
+        ball = GameBall(
+            x: buddies[i].x + inward * (12 + bounce * 6),
+            y: low + bounce * 62,
+            vx: 0,
+            vy: 0,
+            shooting: false,
+            spin: buddies[i].phase * 0.35
+        )
+    }
+
+    private mutating func flyBall(_ dt: Double) {
+        guard var ball else { return }
+        guard let court = hoop else {
+            self.ball = nil
+            return
+        }
+        guard ball.shooting else { return }
+        ball.spin += dt * 3.5
+        ball.vy -= 980 * dt
+        ball.x += ball.vx * dt
+        ball.y += ball.vy * dt
+        if court.slide > 0.7, ball.vy < 0, abs(ball.x - court.x) < 18, abs(ball.y - court.rimY) < 22 {
+            ball.vx *= 0.15
+            ball.vy = -40
+            ball.x = court.x
+        }
+        if ball.y < court.floorY + 14, ball.vy < 0 {
+            ball.y = court.floorY + 14
+            ball.vy = abs(ball.vy) * 0.55
+            ball.vx *= 0.82
+            if abs(ball.vy) < 90 {
+                ball.shooting = false
+                ball.vy = 0
+                ball.vx = 0
+                ball.y = court.floorY + 14
+            }
+        }
+        self.ball = ball
     }
 
     private mutating func seek(_ i: Int, targetX: Double, job: ClimbJob, dt: Double, screens: [DeskScreen], windows: [DeskWindow]) {
@@ -655,7 +1023,13 @@ public struct World {
             let lo = here.frame.minX + StickMetrics.edgeMargin
             let hi = here.frame.maxX - StickMetrics.edgeMargin
             let clamped = min(max(buddies[i].x + toward * step, lo), hi)
-            buddies[i].x = clamped
+            let stopped = halt(fromX: buddies[i].x, toX: clamped, feetY: buddies[i].y)
+            if abs(stopped - clamped) > 0.8 {
+                buddies[i].x = stopped
+                buddies[i].mode = .aboutFace(until: time + 0.35, face: -toward)
+                return
+            }
+            buddies[i].x = stopped
             if !above {
                 buddies[i].y = here.floorY
             }
@@ -805,18 +1179,22 @@ public struct World {
     private mutating func slideWhileFalling(_ i: Int, dt: Double, screens: [DeskScreen]) {
         guard abs(buddies[i].vx) > 1 else { return }
         let nextX = buddies[i].x + buddies[i].vx * dt
+        let stopped = halt(fromX: buddies[i].x, toX: nextX, feetY: buddies[i].y)
+        if abs(stopped - nextX) > 0.8 {
+            buddies[i].vx = -buddies[i].vx * 0.4
+        }
         if let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens)
             ?? screens.first(where: { buddies[i].x >= $0.frame.minX && buddies[i].x <= $0.frame.maxX }) {
             let lo = here.frame.minX + 8
             let hi = here.frame.maxX - 8
-            if nextX < lo || nextX > hi {
+            if stopped < lo || stopped > hi {
                 buddies[i].vx = -buddies[i].vx * 0.45
-                buddies[i].x = min(max(nextX, lo), hi)
+                buddies[i].x = min(max(stopped, lo), hi)
             } else {
-                buddies[i].x = nextX
+                buddies[i].x = stopped
             }
         } else {
-            buddies[i].x = nextX
+            buddies[i].x = stopped
         }
         buddies[i].vx *= 0.992
     }
@@ -907,7 +1285,7 @@ public struct World {
         guard time >= until else { return }
         let nx = buddies[i].x - buddies[i].direction * (style == .spar ? 30 : 18)
         if screen(atX: nx, feetY: buddies[i].y, screens: screens) != nil {
-            buddies[i].x = nx
+            buddies[i].x = halt(fromX: buddies[i].x, toX: nx, feetY: buddies[i].y)
         }
         buddies[i].soloUntil = time + 2.4
         if style != .spar && buddies[i].id > partner && rng.chance(0.5) {
@@ -964,10 +1342,22 @@ public struct World {
     private mutating func apply(_ move: FloorMove, to i: Int) {
         switch move {
         case .walk(let x, let y, let direction):
-            buddies[i].x = x
+            let stopped = halt(fromX: buddies[i].x, toX: x, feetY: y)
+            let blocked = abs(stopped - x) > 0.8
+            buddies[i].x = stopped
             buddies[i].y = y
             buddies[i].direction = direction
-            if case .hop = buddies[i].mode {
+            if blocked {
+                switch buddies[i].mode {
+                case .hoop:
+                    break
+                default:
+                    if time >= wallCalmUntil {
+                        buddies[i].mode = .aboutFace(until: time + 0.35, face: -direction)
+                        wallCalmUntil = time + 0.85
+                    }
+                }
+            } else if case .hop = buddies[i].mode {
                 buddies[i].mode = .wander
             }
         case .hop(let fromX, let fromY, let toX, let toY):
@@ -1039,7 +1429,7 @@ public struct World {
         }
         buddies[i].x = edge
         buddies[i].direction = window.frame.midX >= buddies[i].x ? 1 : -1
-        buddies[i].phase += dt * 16
+        buddies[i].phase += dt * 22
         buddies[i].mode = .brawl(windowID: windowID, until: until, punching: true)
     }
 
@@ -1162,7 +1552,14 @@ public struct World {
 
     private mutating func fetchBlock(_ i: Int, windowID: Int, dt: Double, screens: [DeskScreen], windows: [DeskWindow]) {
         let targetX: Double
-        if windowID >= 0 {
+        if windowID == -2 {
+            guard let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens) else {
+                buddies[i].mode = .wander
+                buddies[i].nextIdea = time + 1
+                return
+            }
+            targetX = here.frame.midX
+        } else if windowID >= 0 {
             guard let window = windows.first(where: { $0.id == windowID }) else {
                 buddies[i].mode = .wander
                 buddies[i].nextIdea = time + 1
@@ -1233,7 +1630,9 @@ public struct World {
         block = carried
         parkBlock(i)
         if carried.stock == 0 || placed >= 7 {
-            startMine(i)
+            returnBlockAt = time + 8
+            buddies[i].mode = .wander
+            buddies[i].nextIdea = time + 8
         } else {
             buddies[i].mode = .build(until: time + 0.28, placed: placed + 1)
         }
@@ -1288,6 +1687,169 @@ public struct World {
             buddies[i].mode = .run(until: until)
         }
         buddies[i].phase += dt * 12
+    }
+
+    /// Walks to a pencil, marker, or eraser on the side of Solid Draw and picks it up.
+    private mutating func reachForTool(_ i: Int) -> Bool {
+        let buddy = buddies[i]
+        let drawing = toolSpots.filter { $0.name == "pencil" || $0.name == "marker" || $0.name == "eraser" }
+        guard !drawing.isEmpty else { return false }
+        func close(_ spot: ToolSpot) -> Bool {
+            abs(buddy.x - spot.frame.midX) < 46 && abs(buddy.y - spot.frame.midY) < 120
+        }
+        if pencil?.carrier == nil {
+            let choices = drawing.filter { $0.name == "pencil" || $0.name == "marker" }
+            if let spot = choices.min(by: { hypot($0.frame.midX - buddy.x, $0.frame.midY - buddy.y) < hypot($1.frame.midX - buddy.x, $1.frame.midY - buddy.y) }),
+               closestWanderer(toX: spot.frame.midX) == buddy.id {
+                if close(spot) {
+                    pocketPencil(i, marker: spot.name == "marker")
+                    return true
+                }
+                if abs(spot.frame.midX - buddy.x) < 800 {
+                    buddies[i].direction = spot.frame.midX >= buddy.x ? 1 : -1
+                    buddies[i].nextIdea = time + 0.5
+                    return false
+                }
+            }
+        }
+        if eraserCarrier == nil, pencil?.carrier != buddy.id,
+           let spot = drawing.first(where: { $0.name == "eraser" }),
+           closestFreeForEraser(buddy.id, spot: spot) {
+                if close(spot) {
+                    eraserCarrier = buddy.id
+                    return true
+                }
+                if abs(spot.frame.midX - buddy.x) < 800 {
+                    buddies[i].direction = spot.frame.midX >= buddy.x ? 1 : -1
+                    buddies[i].nextIdea = time + 0.5
+                }
+        }
+        return false
+    }
+
+    private func closestFreeForEraser(_ id: Int, spot: ToolSpot) -> Bool {
+        let hands = buddies.filter { pencil?.carrier != $0.id && eraserCarrier != $0.id }
+        guard let best = hands.min(by: { abs($0.x - spot.frame.midX) < abs($1.x - spot.frame.midX) }) else { return false }
+        return best.id == id
+    }
+
+    /// Heads for a drawn line and stays there so the eraser can rub it out.
+    private mutating func rubDrawing(_ i: Int, windows: [DeskWindow]) -> Bool {
+        let lines = windows.filter { $0.owner == solidLineOwner }
+        guard let line = lines.min(by: { abs($0.frame.midX - buddies[i].x) < abs($1.frame.midX - buddies[i].x) }) else {
+            return false
+        }
+        let gap = abs(line.frame.midX - buddies[i].x)
+        if gap > 24 {
+            buddies[i].direction = line.frame.midX >= buddies[i].x ? 1 : -1
+            buddies[i].nextIdea = time + 0.4
+            return false
+        }
+        buddies[i].nextIdea = time + 0.4
+        return false
+    }
+
+    private mutating func hopOntoDrawing(_ i: Int, windows: [DeskWindow]) -> Bool {
+        let feet = buddies[i].y
+        guard let line = windows.first(where: { window in
+            guard window.owner == solidLineOwner, window.frame.h < 40 else { return false }
+            let gap = window.frame.maxY - feet
+            return gap > 16 && gap <= StickMetrics.jumpReach
+                && buddies[i].x > window.frame.minX - 30
+                && buddies[i].x < window.frame.maxX + 30
+        }) else { return false }
+        let landX = min(max(buddies[i].x, line.frame.minX + 20), line.frame.maxX - 20)
+        guard line.frame.maxX - line.frame.minX > 48 else { return false }
+        let job = ClimbJob(
+            windowID: line.id, edgeX: landX, fromY: line.frame.maxY, toY: line.frame.maxY,
+            minX: line.frame.minX + 10, maxX: line.frame.maxX - 10, game: false, frame: line.frame
+        )
+        buddies[i].mode = .jump(
+            fromX: buddies[i].x, fromY: feet, toX: landX, toY: line.frame.maxY, t: 0, next: .climb(job)
+        )
+        buddies[i].direction = landX >= buddies[i].x ? 1 : -1
+        return true
+    }
+
+    /// Takes a side tool without drawing on the buttons. They walk off, then draw.
+    private mutating func pocketPencil(_ i: Int, marker: Bool) {
+        if block?.carrier == buddies[i].id {
+            block = nil
+            returnBlockAt = nil
+            blockCooldownUntil = time + 20
+        }
+        if eraserCarrier == buddies[i].id {
+            eraserCarrier = nil
+        }
+        thickLines = marker
+        pencil = Pencil(x: buddies[i].x + 18, y: buddies[i].y + 68, carrier: buddies[i].id)
+        buddies[i].direction = 1
+        buddies[i].mode = .wander
+        buddies[i].nextIdea = time + 1.3
+    }
+
+    private mutating func startPop(_ i: Int, screens: [DeskScreen]) -> Bool {
+        guard let here = screen(atX: buddies[i].x, feetY: buddies[i].y, screens: screens) else { return false }
+        guard abs(buddies[i].y - here.floorY) < 30 else { return false }
+        let left = here.frame.minX
+        let right = here.frame.maxX
+        let goLeft = abs(buddies[i].x - left) <= abs(buddies[i].x - right)
+        let edge = goLeft ? left - 56 : right + 56
+        let inward: Double = goLeft ? 1 : -1
+        buddies[i].direction = goLeft ? -1 : 1
+        buddies[i].mode = .pop(edgeX: edge, floorY: here.floorY, inward: inward, until: time + 6, hiding: false)
+        return true
+    }
+
+    private mutating func popOut(
+        _ i: Int,
+        edgeX: Double,
+        floorY: Double,
+        inward: Double,
+        until: Double,
+        hiding: Bool,
+        dt: Double,
+        screens: [DeskScreen]
+    ) {
+        let lip = edgeX + inward * 56
+        if !hiding {
+            if abs(buddies[i].x - lip) <= StickMetrics.edgeMargin + 30 {
+                buddies[i].x = edgeX
+                buddies[i].y = floorY
+                buddies[i].direction = -inward
+                buddies[i].mode = .pop(edgeX: edgeX, floorY: floorY, inward: inward, until: time + 0.85, hiding: true)
+                return
+            }
+            buddies[i].direction = lip >= buddies[i].x ? 1 : -1
+            let move = floorStep(
+                x: buddies[i].x,
+                y: buddies[i].y,
+                direction: buddies[i].direction,
+                distance: StickMetrics.walkSpeed * dt,
+                screens: screens
+            )
+            apply(move, to: i)
+            if case .hop = buddies[i].mode {
+                return
+            }
+            if case .aboutFace = buddies[i].mode {
+                return
+            }
+            buddies[i].mode = .pop(edgeX: edgeX, floorY: floorY, inward: inward, until: until, hiding: false)
+            buddies[i].phase += dt * 7.2
+            return
+        }
+        buddies[i].x = edgeX
+        buddies[i].y = floorY
+        if time >= until {
+            buddies[i].x = lip + inward * 36
+            buddies[i].y = floorY
+            buddies[i].direction = inward
+            buddies[i].mode = .wander
+            buddies[i].nextIdea = time + 1.2
+        } else {
+            buddies[i].phase += dt * 4
+        }
     }
 
     /// True when they grab the screen edge they are already standing beside.
@@ -1481,6 +2043,9 @@ public struct World {
         case .run:
             buddies[i].pose = .run
             buddies[i].lift = 0
+        case .pop(_, _, _, _, let hiding):
+            buddies[i].pose = hiding ? .wall : .walk
+            buddies[i].lift = 0
         case .look:
             buddies[i].pose = .look
             buddies[i].lift = 0
@@ -1522,7 +2087,13 @@ public struct World {
             buddies[i].pose = .hop
             buddies[i].lift = 0
         case .fall:
-            buddies[i].pose = .hop
+            buddies[i].pose = .fall
+            buddies[i].lift = 0
+        case .aboutFace:
+            buddies[i].pose = .walk
+            buddies[i].lift = 0
+        case .hoop:
+            buddies[i].pose = .shoot
             buddies[i].lift = 0
         case .climb:
             buddies[i].pose = buddies[i].phase < 0 ? .mantle : .climb

@@ -183,6 +183,194 @@ public func floorStep(x: Double, y: Double, direction: Double, distance: Double,
     return .walk(x: min(max(x, lo), hi), y: here.floorY, direction: -dir)
 }
 
+/// Drawn lines from Solid Draw. Sticks can stand on these. They are not real windows.
+public let solidLineOwner = "Solid Line"
+
+public struct ToolSpot: Equatable, Sendable {
+    public var name: String
+    public var frame: RectD
+
+    public init(name: String, frame: RectD) {
+        self.name = name
+        self.frame = frame
+    }
+}
+
+public struct SolidStroke: Equatable, Sendable {
+    public var id: Int
+    public var width: Double
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+    public var xs: [Double]
+    public var ys: [Double]
+
+    public init(id: Int, width: Double, red: Double, green: Double, blue: Double, xs: [Double], ys: [Double]) {
+        self.id = id
+        self.width = width
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.xs = xs
+        self.ys = ys
+    }
+}
+
+/// Turns a thick drawing into floors and walls the sticks can use.
+/// A long flat mark stays one floor. Other ink is grouped into short chunks
+/// so a huge drawing stays a few dozen boxes per stroke, not one box every few points.
+public func solidWindows(strokes: [SolidStroke]) -> [DeskWindow] {
+    var made: [DeskWindow] = []
+    for stroke in strokes {
+        let count = min(stroke.xs.count, stroke.ys.count)
+        guard count >= 2 else { continue }
+        let thick = max(14.0, stroke.width)
+        var arc = 0.0
+        for index in 1..<count {
+            arc += hypot(stroke.xs[index] - stroke.xs[index - 1], stroke.ys[index] - stroke.ys[index - 1])
+        }
+        guard arc >= 6 else { continue }
+        let chunk = max(64.0, arc / 320.0)
+        var segment = 0
+        func add(_ frame: RectD) {
+            guard segment < 400 else { return }
+            let id = -(1_000_000 + stroke.id * 500 + segment)
+            made.append(DeskWindow(id: id, pid: 0, owner: solidLineOwner, frame: frame))
+            segment += 1
+        }
+
+        var index = 1
+        var used = 0.0
+        while index < count, segment < 400 {
+            let seg = hypot(stroke.xs[index] - stroke.xs[index - 1], stroke.ys[index] - stroke.ys[index - 1])
+            if seg < 0.5 || used >= seg - 0.01 {
+                index += 1
+                used = 0
+                continue
+            }
+            let sx = stroke.xs[index - 1] + (stroke.xs[index] - stroke.xs[index - 1]) * (used / seg)
+            let sy = stroke.ys[index - 1] + (stroke.ys[index] - stroke.ys[index - 1]) * (used / seg)
+            let stepDx = stroke.xs[index] - stroke.xs[index - 1]
+            let stepDy = stroke.ys[index] - stroke.ys[index - 1]
+            let flatStep = abs(stepDy) <= max(18, abs(stepDx) * 0.35)
+            if flatStep, seg - used >= 28 {
+                var endX = stroke.xs[index]
+                var endY = stroke.ys[index]
+                var flatLen = seg - used
+                var next = index + 1
+                while next < count {
+                    let dx = stroke.xs[next] - stroke.xs[next - 1]
+                    let dy = stroke.ys[next] - stroke.ys[next - 1]
+                    let len = hypot(dx, dy)
+                    if len < 0.5 {
+                        next += 1
+                        continue
+                    }
+                    if abs(dy) > max(18, abs(dx) * 0.35) { break }
+                    if abs(stroke.ys[next] - sy) > max(18, abs(stroke.xs[next] - sx) * 0.35) { break }
+                    flatLen += len
+                    endX = stroke.xs[next]
+                    endY = stroke.ys[next]
+                    next += 1
+                }
+                if flatLen >= 28 {
+                    let line = (sy + endY) / 2
+                    add(RectD(x: min(sx, endX), y: line - thick, w: max(72, abs(endX - sx)), h: thick))
+                    index = next
+                    used = 0
+                    continue
+                }
+            }
+
+            var remain = chunk
+            var minX = sx
+            var maxX = sx
+            var minY = sy
+            var maxY = sy
+            var hops = 0
+            while remain > 0.5, index < count, hops < 12 {
+                hops += 1
+                let segLen = hypot(stroke.xs[index] - stroke.xs[index - 1], stroke.ys[index] - stroke.ys[index - 1])
+                let avail = segLen - used
+                if avail <= 0.01 {
+                    index += 1
+                    used = 0
+                    continue
+                }
+                let take = min(remain, avail)
+                let t = (used + take) / segLen
+                let qx = stroke.xs[index - 1] + (stroke.xs[index] - stroke.xs[index - 1]) * t
+                let qy = stroke.ys[index - 1] + (stroke.ys[index] - stroke.ys[index - 1]) * t
+                minX = min(minX, qx)
+                maxX = max(maxX, qx)
+                minY = min(minY, qy)
+                maxY = max(maxY, qy)
+                used += take
+                remain -= take
+                if used >= segLen - 0.01 {
+                    index += 1
+                    used = 0
+                }
+            }
+            add(RectD(
+                x: minX - thick / 2,
+                y: minY - thick / 2,
+                w: max(thick, maxX - minX + thick),
+                h: max(thick, maxY - minY + thick)
+            ))
+        }
+    }
+    return made
+}
+
+/// The last sideways spot that does not pass through a drawing.
+/// Standing on top of a line is allowed. A step that climbs back out of a line is allowed.
+public func drawingStop(fromX: Double, toX: Double, feetY: Double, windows: [DeskWindow]) -> Double {
+    if abs(toX - fromX) < 0.01 { return toX }
+    let lo = min(fromX, toX) - 30
+    let hi = max(fromX, toX) + 30
+    var solids: [RectD] = []
+    for window in windows where window.owner == solidLineOwner {
+        let frame = window.frame
+        if frame.maxX < lo || frame.minX > hi { continue }
+        solids.append(frame)
+    }
+    return drawingStop(fromX: fromX, toX: toX, feetY: feetY, solids: solids)
+}
+
+public func drawingStop(fromX: Double, toX: Double, feetY: Double, solids: [RectD]) -> Double {
+    if abs(toX - fromX) < 0.01 || solids.isEmpty { return toX }
+
+    func hits(_ x: Double) -> Bool {
+        let left = x - 11
+        let right = x + 11
+        let bottom = feetY + 2
+        let top = feetY + 100
+        for frame in solids {
+            let standing = feetY >= frame.maxY - 10 && feetY <= frame.maxY + 12
+            if standing { continue }
+            let overlapX = min(right, frame.maxX) - max(left, frame.minX)
+            let overlapY = min(top, frame.maxY) - max(bottom, frame.minY)
+            if overlapX > 1, overlapY > 3 { return true }
+        }
+        return false
+    }
+
+    // Already standing in the ink: keep walking. Stopping here made them twitch.
+    if hits(fromX) || !hits(toX) { return toX }
+    var clear = fromX
+    var blocked = toX
+    for _ in 0..<8 {
+        let mid = (clear + blocked) / 2
+        if hits(mid) {
+            blocked = mid
+        } else {
+            clear = mid
+        }
+    }
+    return clear
+}
+
 public struct DeskWindow: Equatable, Sendable, Identifiable {
     public var id: Int
     public var pid: Int32
@@ -213,7 +401,7 @@ public func isGameWindow(owner: String, frame: RectD, screen: DeskScreen) -> Boo
     let system = [
         "finder", "system settings", "system preferences", "preview", "notes",
         "textedit", "terminal", "activity monitor", "stick desk", "stickdesk",
-        "systemui", "control center", "dock", "spotlight",
+        "solid draw", "systemui", "control center", "dock", "spotlight",
     ]
     if system.contains(where: { n.contains($0) }) { return false }
     let hints = [
@@ -718,6 +906,59 @@ public func waveBend(step: Double) -> WaveBend {
 public enum StickPose: Equatable, Sendable {
     case walk, climb, hop, wave, highFive, spar, cheer, watch, mantle, dangle, draw
     case sit, sprawl, creep, run, wall, ceiling, edgeSit, look, reach
+    case fall, shoot
+}
+
+public struct PlayWish: Equatable, Sendable {
+    public var buddyID: Int
+    /// 0 means go play a game that is already open. 1 means look something up. 2 means open an app.
+    public var kind: Int
+
+    public init(buddyID: Int, kind: Int) {
+        self.buddyID = buddyID
+        self.kind = kind
+    }
+}
+
+/// A hoop that slides out from the side of the screen.
+public struct Hoop: Equatable, Sendable {
+    public var anchorX: Double
+    public var inward: Double
+    public var floorY: Double
+    public var slide: Double
+    public var until: Double
+    public var away: Bool
+
+    public var x: Double { anchorX + inward * 160 * slide }
+    public var rimY: Double { floorY + 128 }
+
+    public init(anchorX: Double, inward: Double, floorY: Double, slide: Double, until: Double, away: Bool) {
+        self.anchorX = anchorX
+        self.inward = inward
+        self.floorY = floorY
+        self.slide = slide
+        self.until = until
+        self.away = away
+    }
+}
+
+public struct GameBall: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var vx: Double
+    public var vy: Double
+    /// True while the ball is in the air on a shot. False while they dribble it.
+    public var shooting: Bool
+    public var spin: Double
+
+    public init(x: Double, y: Double, vx: Double, vy: Double, shooting: Bool = false, spin: Double = 0) {
+        self.x = x
+        self.y = y
+        self.vx = vx
+        self.vy = vy
+        self.shooting = shooting
+        self.spin = spin
+    }
 }
 
 public struct Pointer: Equatable, Sendable {
@@ -1027,6 +1268,12 @@ public enum BuddyMode: Equatable, Sendable {
     case creep(until: Double)
     case run(until: Double)
     case look(until: Double)
+    /// Slips off the side of the screen, then pops back out.
+    case pop(edgeX: Double, floorY: Double, inward: Double, until: Double, hiding: Bool)
+    /// Stops, turns, and then walks the other way.
+    case aboutFace(until: Double, face: Double)
+    /// Playing with the hoop that slides out from the side.
+    case hoop(until: Double)
     /// Climbing the side of the screen. Direction picks the left or right edge.
     case wall(until: Double)
     /// Walking upside down along the top of the screen.
@@ -1170,7 +1417,7 @@ public let lookUpIdeas: [String] = [
 
 /// Prefer a game that is installed. Otherwise pick any normal app.
 public func pickAppToOpen(names: [String], unit: Double) -> String? {
-    let skip = ["stick desk", "system settings", "system preferences"]
+    let skip = ["stick desk", "solid draw", "system settings", "system preferences"]
     let usable = names.filter { name in
         let n = name.lowercased()
         return !skip.contains(where: { n == $0 })
